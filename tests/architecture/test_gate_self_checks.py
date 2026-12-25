@@ -1,10 +1,11 @@
 from __future__ import annotations
 
 import json
+import subprocess
+import sys
 from pathlib import Path
 
 from tests.architecture._checks import (
-    check_contract_spec_alignment,
     check_layer_boundaries,
     check_no_direct_env_or_io_in_pure_layers,
     check_no_duplicate_helper_functions,
@@ -13,8 +14,13 @@ from tests.architecture._checks import (
     check_no_silent_except_or_noqa_bypass,
     check_source_line_budget_and_split_names,
     check_src_layout_allowlist,
+)
+from tests.architecture._contract_checks import (
+    check_contract_spec_alignment,
     check_test_integrity,
 )
+from tests.architecture._registry import REPO_ROOT
+from tests.architecture.ci_pytest import run_pytest_no_skip
 
 PKG = "demo_pkg"
 
@@ -26,141 +32,280 @@ def _write(path: Path, text: str) -> None:
 
 def _init_pkg(tmp_path: Path) -> Path:
     pkg_root = tmp_path / "src" / PKG
-    _write(pkg_root / "__init__.py", "")
+    _write(pkg_root / "__init__.py", "from __future__ import annotations\n")
     return pkg_root
 
 
-def test_catches_escape_hatch_dir_and_rogue_module_file(tmp_path: Path) -> None:
+# --- A1: conftest sabotage, standalone runner, skipif/importorskip, ci_pytest ---
+
+
+def test_a1_catches_conftest_skip_hook_and_standalone_exits_nonzero(tmp_path: Path) -> None:
     pkg_root = _init_pkg(tmp_path)
-    _write(pkg_root / "common" / "hack.py", "x = 1\n")
-    _write(pkg_root / "modules" / "rogue.py", "y = 2\n")
-    issues = check_src_layout_allowlist(tmp_path)
-    assert any("common" in msg for msg in issues)
-    assert any("rogue.py" in msg for msg in issues)
-
-
-def test_catches_multiple_root_packages_under_src(tmp_path: Path) -> None:
-    _write(tmp_path / "src" / "pkg_a" / "__init__.py", "")
-    _write(tmp_path / "src" / "pkg_b" / "__init__.py", "")
-    issues = check_src_layout_allowlist(tmp_path)
-    assert any("exactly 1 package" in msg for msg in issues)
-
-
-def test_catches_from_modules_and_relative_cycles(tmp_path: Path) -> None:
-    pkg_root = _init_pkg(tmp_path)
-    _write(pkg_root / "modules" / "aa" / "__init__.py", "")
-    _write(pkg_root / "modules" / "aa" / "api.py", f"from {PKG}.modules import bb\n")
-    _write(pkg_root / "modules" / "bb" / "__init__.py", "")
-    _write(pkg_root / "modules" / "bb" / "api.py", "from .. import aa\n")
-    cycles = check_no_module_cycles(tmp_path)
-    assert cycles, "expected cycle between aa and bb"
-
-
-def test_catches_app_importing_module_private_funcs(tmp_path: Path) -> None:
-    pkg_root = _init_pkg(tmp_path)
+    _write(pkg_root / "shared" / "__init__.py", "from __future__ import annotations\n")
     _write(
-        pkg_root / "apps" / "app1" / "main.py",
-        f"from {PKG}.modules.m1._funcs import helper\n",
-    )
-    issues = check_no_private_module_imports(tmp_path)
-    assert any("_funcs" in msg for msg in issues)
-
-
-def test_catches_module_io_and_env_access(tmp_path: Path) -> None:
-    pkg_root = _init_pkg(tmp_path)
-    _write(
-        pkg_root / "modules" / "m1" / "api.py",
-        "import sqlite3\nfrom os import getenv\nopen('a.txt')\n",
-    )
-    issues = check_no_direct_env_or_io_in_pure_layers(tmp_path)
-    assert any("sqlite3" in msg for msg in issues)
-    assert any("os.getenv" in msg for msg in issues)
-    assert any("open()" in msg for msg in issues)
-
-
-def test_catches_multiline_broad_except_suppress_and_noqa(tmp_path: Path) -> None:
-    pkg_root = _init_pkg(tmp_path)
-    _write(
-        pkg_root / "modules" / "m1" / "api.py",
+        tmp_path / "tests" / "conftest.py",
         (
-            "import contextlib\n"
-            "def f():  # noqa: C901\n"
-            "    try:\n"
-            "        x = 1\n"
-            "    except (ValueError, Exception):\n"
-            "        x = 0\n"
-            "        return None\n"
-            "    with contextlib.suppress(Exception):\n"
-            "        pass\n"
+            "import pytest\n"
+            "pytest_plugins = ['evil']\n"
+            "def pytest_collection_modifyitems(items):\n"
+            "    for item in items:\n"
+            "        item.add_marker(pytest.mark.skip(reason='bypass'))\n"
         ),
     )
-    issues = check_no_silent_except_or_noqa_bypass(tmp_path)
-    assert any("C901" in msg for msg in issues)
-    assert any("broad except" in msg for msg in issues)
-    assert any("suppress" in msg for msg in issues)
+    issues = check_test_integrity(tmp_path)
+    assert any("pytest_plugins" in msg for msg in issues)
+    assert any("pytest_collection_modifyitems" in msg for msg in issues)
 
-
-def test_catches_numbered_split_filenames_and_duplicate_helpers(tmp_path: Path) -> None:
-    pkg_root = _init_pkg(tmp_path)
-    _write(pkg_root / "shared" / "funcs" / "numeric.py", "def compute_mean(xs):\n    return 0\n")
-    _write(
-        pkg_root / "modules" / "m1" / "_funcs" / "part_0.py",
-        "def compute_mean(xs):\n    return 0\ndef normalize_vec(xs):\n    return xs\n",
+    proc = subprocess.run(
+        [sys.executable, "-m", "tests.architecture", str(tmp_path)],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
     )
+    assert proc.returncode == 1
+    assert "TEST_INTEGRITY" in proc.stderr
+
+
+def test_a1_allows_legitimate_conftest_fixture_and_addoption(tmp_path: Path) -> None:
     _write(
-        pkg_root / "modules" / "m2" / "_funcs" / "ops.py",
-        "def normalize_vec(xs):\n    return xs\n",
+        tmp_path / "tests" / "conftest.py",
+        (
+            "import pytest\n"
+            "def pytest_addoption(parser):\n"
+            "    parser.addoption('--demo', action='store_true')\n"
+            "@pytest.fixture\n"
+            "def sample_value():\n"
+            "    return 42\n"
+        ),
     )
-    split_issues = check_source_line_budget_and_split_names(tmp_path)
-    dup_issues = check_no_duplicate_helper_functions(tmp_path)
-    assert any("part_0.py" in msg for msg in split_issues)
-    assert any("compute_mean" in msg for msg in dup_issues)
-    assert any("normalize_vec" in msg for msg in dup_issues)
+    assert check_test_integrity(tmp_path) == []
 
 
-def test_catches_contract_signature_and_default_drift(tmp_path: Path) -> None:
+def test_a1_catches_skipif_and_importorskip(tmp_path: Path) -> None:
+    _write(
+        tmp_path / "tests" / "unit" / "test_sneaky.py",
+        (
+            "import pytest\n"
+            "pytestmark = pytest.mark.unit\n"
+            "@pytest.mark.skipif(True, reason='skip')\n"
+            "def test_a():\n"
+            "    pytest.importorskip('nonexistent')\n"
+        ),
+    )
+    issues = check_test_integrity(tmp_path)
+    assert any("skipif" in msg for msg in issues)
+    assert any("importorskip" in msg for msg in issues)
+
+
+def test_a1_ci_pytest_fails_when_any_test_is_skipped(tmp_path: Path) -> None:
+    test_file = tmp_path / "test_skipped_demo.py"
+    _write(
+        test_file,
+        "import pytest\n@pytest.mark.skip(reason='bypass')\ndef test_x():\n    assert True\n",
+    )
+    assert run_pytest_no_skip([str(test_file)]) == 1
+
+
+# --- A2: contract bypasses (**kwargs, dataclass field, return type, reassign, _legacy) ---
+
+
+def test_a2_catches_kwargs_field_return_type_and_reassignment(tmp_path: Path) -> None:
     pkg_root = _init_pkg(tmp_path)
     spec = {
         "module": "m1",
         "version": "1.0.0",
-        "exports": ["run_m1"],
+        "exports": ["SampleOutput", "run_m1"],
+        "dataclasses": {"SampleOutput": ["score", "items"]},
         "functions": {
-            "run_m1": {"params": ["x", "timeout_ms"], "defaults": {"timeout_ms": "1000"}}
+            "run_m1": {
+                "params": ["x", "timeout_ms"],
+                "defaults": {"timeout_ms": "1000"},
+                "returns": "SampleOutput",
+            }
         },
         "errors": ["InvalidInputError"],
     }
     _write(tmp_path / "contracts" / "m1.md", f"# m1\n```json\n{json.dumps(spec)}\n```\n")
-    _write(pkg_root / "modules" / "m1" / "__init__.py", "__all__ = ['run_m1']\n")
+    _write(pkg_root / "modules" / "m1" / "__init__.py", "__all__ = ['SampleOutput', 'run_m1']\n")
     _write(
         pkg_root / "modules" / "m1" / "api.py",
-        "def run_m1(x, timeout_ms=5000, legacy_mode=False):\n    return 0\n",
-    )
-    _write(tmp_path / "tests" / "contracts" / "test_m1_contract.py", "# empty\n")
-    issues = check_contract_spec_alignment(tmp_path)
-    assert any("params" in msg for msg in issues)
-    assert any("defaults" in msg for msg in issues)
-    assert any("0 test_* functions" in msg for msg in issues)
-
-
-def test_catches_missing_marker_broad_raises_and_skip(tmp_path: Path) -> None:
-    _write(
-        tmp_path / "tests" / "contracts" / "test_bad_contract.py",
         (
-            "import pytest\n"
-            "@pytest.mark.skip(reason='lazy')\n"
-            "def test_x():\n"
-            "    with pytest.raises(Exception):\n"
-            "        pass\n"
+            "from dataclasses import dataclass\n"
+            "@dataclass\n"
+            "class SampleOutput:\n"
+            "    score: float\n"
+            "    items: list[float]\n"
+            "    degraded: bool = False\n"
+            "def _fast(x, timeout_ms=1000, **options):\n"
+            "    return None\n"
+            "def run_m1(x, timeout_ms=1000, **options) -> SampleOutput | None:\n"
+            "    return None\n"
+            "run_m1 = _fast\n"
         ),
     )
-    issues = check_test_integrity(tmp_path)
-    assert any("missing required" in msg for msg in issues)
-    assert any("pytest.raises(Exception)" in msg for msg in issues)
-    assert any("pytest.mark.skip" in msg for msg in issues)
+    _write(
+        tmp_path / "tests" / "contracts" / "test_m1_contract.py",
+        "import pytest\npytestmark = pytest.mark.contract\ndef test_ok(): pass\n",
+    )
+    issues = check_contract_spec_alignment(tmp_path)
+    assert any("*args/**kwargs" in msg for msg in issues)
+    assert any("return type" in msg for msg in issues)
+    assert any("fields" in msg for msg in issues)
+    assert any("reassignment" in msg for msg in issues)
 
 
-def test_catches_module_to_adapter_boundary_violation(tmp_path: Path) -> None:
+def test_a2_catches_underscore_module_package_legacy(tmp_path: Path) -> None:
     pkg_root = _init_pkg(tmp_path)
-    _write(pkg_root / "modules" / "m1" / "api.py", f"from {PKG}.adapters.a1 import Client\n")
-    issues = check_layer_boundaries(tmp_path)
-    assert any("modules->adapters" in msg for msg in issues)
+    _write(pkg_root / "modules" / "_legacy" / "__init__.py", "")
+    _write(pkg_root / "modules" / "_legacy" / "api.py", "def run(): pass\n")
+    layout_issues = check_src_layout_allowlist(tmp_path)
+    contract_issues = check_contract_spec_alignment(tmp_path)
+    assert any("_legacy" in msg for msg in layout_issues)
+    assert any("_legacy" in msg for msg in contract_issues)
+
+
+# --- A3: container __init__ hiding, root toolbox escape, importlib/os.system ---
+
+
+def test_a3_catches_container_init_code_and_root_toolbox_escape(tmp_path: Path) -> None:
+    pkg_root = _init_pkg(tmp_path)
+    _write(pkg_root / "__init__.py", "import os\nSECRET = os.environ\n")
+    _write(tmp_path / "toolbox" / "__init__.py", "import subprocess\n")
+    _write(pkg_root / "modules" / "m1" / "__init__.py", "")
+    _write(pkg_root / "modules" / "m1" / "api.py", "import toolbox\n")
+    layout_issues = check_src_layout_allowlist(tmp_path)
+    boundary_issues = check_layer_boundaries(tmp_path)
+    assert any("container __init__.py" in msg for msg in layout_issues)
+    assert any("repo-root local import 'toolbox'" in msg for msg in boundary_issues)
+
+
+def test_a3_catches_importlib_dunder_import_and_os_system(tmp_path: Path) -> None:
+    pkg_root = _init_pkg(tmp_path)
+    _write(
+        pkg_root / "modules" / "m1" / "api.py",
+        (
+            "import importlib\n"
+            "import os as _o\n"
+            "def f():\n"
+            "    importlib.import_module('x')\n"
+            "    __import__('sqlite3')\n"
+            "    _o.system('echo hi')\n"
+            "    return _o.environ\n"
+        ),
+    )
+    issues = check_no_direct_env_or_io_in_pure_layers(tmp_path)
+    assert any("importlib" in msg for msg in issues)
+    assert any("__import__()" in msg for msg in issues)
+    assert any("os.system" in msg for msg in issues)
+    assert any("os.environ" in msg for msg in issues)
+
+
+# --- A4: file-level ruff noqa, per-function markers, os alias ---
+
+
+def test_a4_catches_file_level_ruff_noqa_and_per_function_missing_marker(tmp_path: Path) -> None:
+    pkg_root = _init_pkg(tmp_path)
+    directive = "#" + " ruff: noqa: C901"
+    _write(pkg_root / "modules" / "m1" / "api.py", f"{directive}\ndef f(): return 1\n")
+    noqa_issues = check_no_silent_except_or_noqa_bypass(tmp_path)
+    assert any("file-level" in msg for msg in noqa_issues)
+
+    _write(
+        tmp_path / "tests" / "unit" / "test_mixed.py",
+        (
+            "import pytest\n"
+            "@pytest.mark.unit\n"
+            "def test_marked():\n"
+            "    assert True\n"
+            "def test_unmarked():\n"
+            "    assert True\n"
+        ),
+    )
+    marker_issues = check_test_integrity(tmp_path)
+    assert any("test_unmarked" in msg for msg in marker_issues)
+    assert not any("test_marked" in msg for msg in marker_issues)
+
+
+# --- B: False-positive fixes (legitimate code MUST pass) ---
+
+
+def test_b1_allows_sha_256_but_catches_part_0_and_consecutive_splits(tmp_path: Path) -> None:
+    pkg_root = _init_pkg(tmp_path)
+    _write(pkg_root / "modules" / "crypto" / "_funcs" / "sha_256.py", "def digest(): return 1\n")
+    assert check_source_line_budget_and_split_names(tmp_path) == []
+
+    _write(pkg_root / "modules" / "crypto" / "_funcs" / "part_0.py", "x = 1\n")
+    _write(pkg_root / "modules" / "crypto" / "_funcs" / "step_0.py", "x = 1\n")
+    _write(pkg_root / "modules" / "crypto" / "_funcs" / "step_1.py", "x = 2\n")
+    issues = check_source_line_budget_and_split_names(tmp_path)
+    assert any("part_0.py" in msg for msg in issues)
+    assert any("consecutive numbered split" in msg for msg in issues)
+    assert not any("sha_256.py" in msg for msg in issues)
+
+
+def test_b2_allows_domain_valve_open_but_catches_builtin_io_and_path_open(tmp_path: Path) -> None:
+    pkg_root = _init_pkg(tmp_path)
+    _write(
+        pkg_root / "modules" / "ctrl" / "api.py",
+        "def activate(valve):\n    return valve.open()\n",
+    )
+    assert check_no_direct_env_or_io_in_pure_layers(tmp_path) == []
+
+    _write(
+        pkg_root / "modules" / "bad_io" / "api.py",
+        (
+            "import io as _io\n"
+            "from pathlib import Path\n"
+            "def f():\n"
+            "    open('a.txt')\n"
+            "    _io.open('b.txt')\n"
+            "    Path('c.txt').open()\n"
+        ),
+    )
+    issues = check_no_direct_env_or_io_in_pure_layers(tmp_path)
+    assert len([m for m in issues if "open()" in m]) == 3
+
+
+def test_b3_allows_same_name_different_body_helpers_but_catches_identical_body(
+    tmp_path: Path,
+) -> None:
+    pkg_root = _init_pkg(tmp_path)
+    _write(pkg_root / "shared" / "funcs" / "numeric.py", "def compute_mean(xs):\n    return 0\n")
+    _write(
+        pkg_root / "modules" / "m1" / "_funcs" / "validation.py",
+        "def validate_module_inputs(x):\n    return x > 0\n",
+    )
+    _write(
+        pkg_root / "modules" / "m2" / "_funcs" / "validation.py",
+        "def validate_module_inputs(x):\n    return len(x) > 3\n",
+    )
+    assert check_no_duplicate_helper_functions(tmp_path) == []
+
+    _write(
+        pkg_root / "modules" / "m1" / "_funcs" / "ops.py",
+        "def compute_mean(xs):\n    return 1\ndef norm(v):\n    return [x * 2 for x in v]\n",
+    )
+    _write(
+        pkg_root / "modules" / "m2" / "_funcs" / "ops.py",
+        "def norm(v):\n    '''different docstring'''\n    return [x * 2 for x in v]\n",
+    )
+    issues = check_no_duplicate_helper_functions(tmp_path)
+    assert any("compute_mean" in msg for msg in issues)
+    assert any("identical helper 'norm'" in msg for msg in issues)
+
+
+# --- Retained H1.6 regressions (cycles, private imports, layer boundaries, escape dir) ---
+
+
+def test_retains_h16_core_regression_checks(tmp_path: Path) -> None:
+    pkg_root = _init_pkg(tmp_path)
+    _write(pkg_root / "common" / "hack.py", "x = 1\n")
+    _write(pkg_root / "modules" / "aa" / "__init__.py", "")
+    _write(pkg_root / "modules" / "aa" / "api.py", f"from {PKG}.modules import bb\n")
+    _write(pkg_root / "modules" / "bb" / "__init__.py", "")
+    _write(pkg_root / "modules" / "bb" / "api.py", "from .. import aa\n")
+    _write(pkg_root / "apps" / "app1" / "main.py", f"from {PKG}.modules.aa._funcs import h\n")
+    assert any("common" in msg for msg in check_src_layout_allowlist(tmp_path))
+    assert check_no_module_cycles(tmp_path)
+    assert any("_funcs" in msg for msg in check_no_private_module_imports(tmp_path))

@@ -19,13 +19,14 @@
 
 ```powershell
 uv sync --locked --group dev
+uv run python -m tests.architecture
 uv run ruff check src tests
 uv run mypy src tests
 uv run pytest tests/architecture/
-uv run pytest tests/unit/ -m unit
-uv run pytest tests/contracts/ -m contract
-uv run pytest tests/integration/ -m integration
-uv run pytest tests/system/sil/ -m sil
+uv run python -m tests.architecture.ci_pytest tests/unit/ -m unit
+uv run python -m tests.architecture.ci_pytest tests/contracts/ -m contract
+uv run python -m tests.architecture.ci_pytest tests/integration/ -m integration
+uv run python -m tests.architecture.ci_pytest tests/system/sil/ -m sil
 ```
 
 ## 테스트 5계층
@@ -47,4 +48,5 @@ uv run pytest tests/system/sil/ -m sil
 2. `src/app_harness/` 폴더명을 새 패키지명(예: `src/my_app/`)으로 변경하고 `pyproject.toml`의 `project.name` 갱신 (`tests/architecture/`는 단일 패키지를 자동 탐지함)
 3. `contracts/_TEMPLATE.md`를 복사해 첫 실모듈 계약서 작성 (`sample_*` 참조 파일은 필요 시 제거)
 4. `docs/ARCHITECTURE.md` 모듈 매트릭스 및 `STATE/HANDOFF.md` 초기화
-5. 위 검증 명령 전체 PASS 확인 후 PR 생성·머지
+5. GitHub에서 `main` 브랜치 보호 Ruleset을 활성화해 **에이전트의 머지 권한 분리(직접 푸시·직접 머지 차단, PR·CI 필수)** 를 사용자에게 요청
+6. 위 검증 명령 전체 PASS 확인 후 PR 생성·사람 머지

@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import ast
-import json
 import re
 from pathlib import Path
 
@@ -24,6 +23,7 @@ FORBIDDEN_IO_MODULES = frozenset(
         "ftplib",
         "http",
         "httpx",
+        "importlib",
         "psycopg",
         "psycopg2",
         "pymysql",
@@ -38,16 +38,18 @@ FORBIDDEN_IO_MODULES = frozenset(
     }
 )
 FORBIDDEN_PATH_IO_METHODS = frozenset(
-    {"open", "read_bytes", "read_text", "write_bytes", "write_text"}
+    {"read_bytes", "read_text", "write_bytes", "write_text"}
 )
+FORBIDDEN_OS_ATTRS = frozenset({"environ", "getenv", "popen", "system"})
 FORBIDDEN_NOQA_CODES = frozenset({"C901", "PLR0912", "PLR0913", "PLR0915", "S110"})
 MAX_SRC_FILE_LINES = 300
-_NOQA_RE = re.compile(r"#\s*noqa(?::\s*([A-Z0-9,\s]+))?", re.IGNORECASE)
-_JSON_BLOCK_RE = re.compile(r"```json\s*(\{.*?\})\s*```", re.DOTALL)
-_NUMBERED_SPLIT_RE = re.compile(
-    r"(?:(?:^|_)(?:part|chunk|split|segment|slice|helper|utils?)_?\d+|_\d+)$",
+_NOQA_RE = re.compile(r"#\s*(?:ruff:\s*)?noqa(?::\s*([A-Z0-9,\s]+))?", re.IGNORECASE)
+_EXPLICIT_SPLIT_RE = re.compile(
+    r"(?:^|_)(?:part|chunk|split|segment|slice|helper|utils?)_?\d+$",
     re.IGNORECASE,
 )
+_NUMERIC_SUFFIX_RE = re.compile(r"^(.+?)_(\d+)$")
+_RESERVED_ROOT_DIRS = frozenset({"src", "tests", "docs", "contracts", "STATE"})
 
 
 def find_package_root(repo_root: Path) -> Path | None:
@@ -139,8 +141,32 @@ def _check_modules_dir_packages(modules_root: Path, repo_root: Path) -> list[str
         rel = entry.relative_to(repo_root)
         if not entry.is_dir():
             violations.append(f"{rel}: loose file forbidden (use package directory)")
+        elif entry.name.startswith("_"):
+            violations.append(f"{rel}: underscore-prefixed module package is forbidden")
         elif not (entry / "__init__.py").exists():
             violations.append(f"{rel}: missing __init__.py")
+    return violations
+
+
+def _check_clean_container_init(init_file: Path, repo_root: Path) -> list[str]:
+    if not init_file.exists():
+        return []
+    tree = ast.parse(init_file.read_text(encoding="utf-8"), filename=str(init_file))
+    violations: list[str] = []
+    rel = init_file.relative_to(repo_root)
+    for idx, stmt in enumerate(tree.body):
+        is_doc = (
+            idx == 0
+            and isinstance(stmt, ast.Expr)
+            and isinstance(stmt.value, ast.Constant)
+            and isinstance(stmt.value.value, str)
+        )
+        is_future = isinstance(stmt, ast.ImportFrom) and stmt.module == "__future__"
+        if not (is_doc or is_future):
+            violations.append(
+                f"{rel}:{stmt.lineno}: container __init__.py may only contain "
+                f"a docstring and __future__ imports"
+            )
     return violations
 
 
@@ -153,9 +179,11 @@ def check_src_layout_allowlist(repo_root: Path) -> list[str]:
         if e.name != "__pycache__" and not e.name.endswith(".egg-info")
     ]
     pkg_dirs = [e for e in top_entries if e.is_dir()]
-    violations: list[str] = []
-    for file_entry in [e for e in top_entries if not e.is_dir()]:
-        violations.append(f"src/{file_entry.name}: loose top-level file under src/ is forbidden")
+    violations = [
+        f"src/{e.name}: loose top-level file under src/ is forbidden"
+        for e in top_entries
+        if not e.is_dir()
+    ]
     if len(pkg_dirs) != 1:
         names = [d.name for d in pkg_dirs]
         violations.append(
@@ -166,6 +194,9 @@ def check_src_layout_allowlist(repo_root: Path) -> list[str]:
     pkg_root = pkg_dirs[0]
     if not (pkg_root / "__init__.py").exists():
         violations.append(f"src/{pkg_root.name}/__init__.py: missing package __init__.py")
+    else:
+        violations.extend(_check_clean_container_init(pkg_root / "__init__.py", repo_root))
+
     for entry in sorted(pkg_root.iterdir()):
         if entry.name in {"__pycache__", "__init__.py"}:
             continue
@@ -174,10 +205,27 @@ def check_src_layout_allowlist(repo_root: Path) -> list[str]:
             violations.append(
                 f"src/{pkg_root.name}/{entry.name}: not in allowed layers {allowed}"
             )
+        else:
+            violations.extend(_check_clean_container_init(entry / "__init__.py", repo_root))
+
     violations.extend(_check_modules_dir_packages(pkg_root / "modules", repo_root))
     if not iter_all_src_py_files(repo_root):
         violations.append("src/ contains zero Python files (possible wrong working directory)")
     return violations
+
+
+def _collect_root_local_modules(repo_root: Path) -> set[str]:
+    local_names: set[str] = set()
+    for entry in repo_root.iterdir():
+        name = entry.name
+        if name.startswith(".") or name in SKIP_DIRS or name in _RESERVED_ROOT_DIRS:
+            continue
+        if entry.is_dir():
+            if any(entry.rglob("*.py")):
+                local_names.add(name)
+        elif entry.suffix == ".py":
+            local_names.add(entry.stem)
+    return local_names
 
 
 def check_layer_boundaries(repo_root: Path) -> list[str]:
@@ -185,7 +233,9 @@ def check_layer_boundaries(repo_root: Path) -> list[str]:
     if pkg_root is None:
         return ["cannot determine single package under src/"]
     src_root = repo_root / "src"
+    root_locals = _collect_root_local_modules(repo_root)
     rules: dict[str, tuple[str, ...]] = {
+        "apps": (),
         "modules": ("apps", "adapters"),
         "adapters": ("apps", "modules"),
         "shared": ("apps", "modules", "adapters"),
@@ -193,12 +243,16 @@ def check_layer_boundaries(repo_root: Path) -> list[str]:
     violations: list[str] = []
     for layer, forbidden in rules.items():
         for file_path in iter_layer_py_files(repo_root, layer):
+            rel = file_path.relative_to(repo_root)
             for target, lineno in resolve_imports(file_path, src_root, pkg_root.name):
                 root_pkg = target.split(".")[0] if target else ""
                 if root_pkg in forbidden:
                     violations.append(
-                        f"{file_path.relative_to(repo_root)}:{lineno}: "
-                        f"forbidden {layer}->{root_pkg} import '{target}'"
+                        f"{rel}:{lineno}: forbidden {layer}->{root_pkg} import '{target}'"
+                    )
+                elif root_pkg in root_locals:
+                    violations.append(
+                        f"{rel}:{lineno}: forbidden repo-root local import '{target}'"
                     )
     return violations
 
@@ -278,15 +332,67 @@ def check_no_module_cycles(repo_root: Path) -> list[str]:
     return _find_cycles(graph)
 
 
-def _inspect_env_and_io_node(node: ast.AST, rel: Path) -> str | None:
-    if isinstance(node, ast.Attribute) and node.attr in {"environ", "getenv"}:
-        if isinstance(node.value, ast.Name) and node.value.id == "os":
+def _collect_import_aliases(tree: ast.Module) -> tuple[set[str], set[str], set[str]]:
+    os_aliases: set[str] = set()
+    io_aliases: set[str] = set()
+    path_ctor_names: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                local = alias.asname or alias.name
+                if alias.name == "os":
+                    os_aliases.add(local)
+                elif alias.name == "io":
+                    io_aliases.add(local)
+        elif isinstance(node, ast.ImportFrom) and node.module == "pathlib":
+            for alias in node.names:
+                if alias.name == "Path":
+                    path_ctor_names.add(alias.asname or alias.name)
+    return os_aliases, io_aliases, path_ctor_names
+
+
+def _collect_module_aliases(tree: ast.Module) -> tuple[set[str], set[str], set[str], set[str]]:
+    os_aliases, io_aliases, path_ctor_names = _collect_import_aliases(tree)
+    path_var_names: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign) and isinstance(node.value, ast.Call):
+            if _is_path_constructor_call(node.value, path_ctor_names):
+                for tgt in node.targets:
+                    if isinstance(tgt, ast.Name):
+                        path_var_names.add(tgt.id)
+    return os_aliases, io_aliases, path_ctor_names, path_var_names
+
+
+def _is_path_constructor_call(call: ast.Call, path_ctor_names: set[str]) -> bool:
+    if isinstance(call.func, ast.Name) and call.func.id in (path_ctor_names | {"Path"}):
+        return True
+    return isinstance(call.func, ast.Attribute) and call.func.attr == "Path"
+
+
+def _inspect_env_and_io_node(
+    node: ast.AST,
+    rel: Path,
+    aliases: tuple[set[str], set[str], set[str], set[str]],
+) -> str | None:
+    os_aliases, io_aliases, path_ctors, path_vars = aliases
+    if isinstance(node, ast.Attribute) and node.attr in FORBIDDEN_OS_ATTRS:
+        if isinstance(node.value, ast.Name) and node.value.id in os_aliases:
             return f"{rel}:{node.lineno}: direct os.{node.attr} access"
-    if isinstance(node, ast.Call):
-        if isinstance(node.func, ast.Name) and node.func.id == "open":
-            return f"{rel}:{node.lineno}: direct open() file I/O forbidden"
-        if isinstance(node.func, ast.Attribute) and node.func.attr in FORBIDDEN_PATH_IO_METHODS:
-            return f"{rel}:{node.lineno}: direct .{node.func.attr}() file I/O forbidden"
+    if not isinstance(node, ast.Call):
+        return None
+    if isinstance(node.func, ast.Name) and node.func.id in {"open", "__import__"}:
+        return f"{rel}:{node.lineno}: direct {node.func.id}() call forbidden"
+    if not isinstance(node.func, ast.Attribute):
+        return None
+    if node.func.attr in FORBIDDEN_PATH_IO_METHODS:
+        return f"{rel}:{node.lineno}: direct .{node.func.attr}() file I/O forbidden"
+    if node.func.attr == "open":
+        recv = node.func.value
+        is_io = isinstance(recv, ast.Name) and recv.id in io_aliases
+        is_path_var = isinstance(recv, ast.Name) and recv.id in path_vars
+        is_path_call = isinstance(recv, ast.Call) and _is_path_constructor_call(recv, path_ctors)
+        if is_io or is_path_var or is_path_call:
+            return f"{rel}:{node.lineno}: direct file .open() I/O forbidden"
     return None
 
 
@@ -302,12 +408,15 @@ def check_no_direct_env_or_io_in_pure_layers(repo_root: Path) -> list[str]:
             for target, lineno in resolve_imports(file_path, src_root, pkg_root.name):
                 parts = target.split(".")
                 if parts and parts[0] in FORBIDDEN_IO_MODULES:
-                    violations.append(f"{rel}:{lineno}: forbidden I/O import '{target}'")
-                if target in {"os.environ", "os.getenv"}:
-                    violations.append(f"{rel}:{lineno}: forbidden env import '{target}'")
+                    violations.append(f"{rel}:{lineno}: forbidden I/O/dynamic import '{target}'")
+                if target in {f"os.{attr}" for attr in FORBIDDEN_OS_ATTRS}:
+                    violations.append(f"{rel}:{lineno}: forbidden os import '{target}'")
+                if target == "io.open":
+                    violations.append(f"{rel}:{lineno}: forbidden io.open import")
             tree = ast.parse(file_path.read_text(encoding="utf-8"), filename=str(file_path))
+            aliases = _collect_module_aliases(tree)
             for node in ast.walk(tree):
-                issue = _inspect_env_and_io_node(node, rel)
+                issue = _inspect_env_and_io_node(node, rel, aliases)
                 if issue:
                     violations.append(issue)
     return violations
@@ -333,9 +442,10 @@ def _check_noqa_lines(file_path: Path, rel: Path) -> list[str]:
         match = _NOQA_RE.search(line)
         if not match:
             continue
+        is_file_level = "ruff:" in match.group(0).lower()
         raw_codes = match.group(1)
-        if raw_codes is None:
-            violations.append(f"{rel}:{lineno}: blanket '# noqa' is forbidden")
+        if is_file_level or raw_codes is None:
+            violations.append(f"{rel}:{lineno}: file-level or blanket noqa is forbidden")
             continue
         codes = {c.strip().upper() for c in raw_codes.split(",") if c.strip()}
         blocked = sorted(codes & FORBIDDEN_NOQA_CODES)
@@ -367,192 +477,27 @@ def check_no_silent_except_or_noqa_bypass(repo_root: Path) -> list[str]:
     return violations
 
 
-def _extract_dunder_all(init_file: Path) -> set[str] | None:
-    tree = ast.parse(init_file.read_text(encoding="utf-8"), filename=str(init_file))
-    for node in tree.body:
-        if not isinstance(node, ast.Assign):
+def _find_consecutive_numbered_splits(files: list[Path], repo_root: Path) -> list[str]:
+    groups: dict[tuple[Path, str], list[tuple[int, Path]]] = {}
+    for file_path in files:
+        if file_path.stem == "__init__":
             continue
-        if any(isinstance(t, ast.Name) and t.id == "__all__" for t in node.targets):
-            if isinstance(node.value, (ast.List, ast.Tuple, ast.Set)):
-                names: set[str] = set()
-                for elt in node.value.elts:
-                    if isinstance(elt, ast.Constant) and isinstance(elt.value, str):
-                        names.add(elt.value)
-                return names
-    return None
+        match = _NUMERIC_SUFFIX_RE.match(file_path.stem)
+        if match:
+            prefix, num_str = match.group(1), match.group(2)
+            groups.setdefault((file_path.parent, prefix), []).append((int(num_str), file_path))
 
-
-def _extract_api_functions(api_file: Path) -> dict[str, tuple[list[str], dict[str, str]]]:
-    tree = ast.parse(api_file.read_text(encoding="utf-8"), filename=str(api_file))
-    funcs: dict[str, tuple[list[str], dict[str, str]]] = {}
-    for node in tree.body:
-        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            continue
-        pos_args = [a.arg for a in node.args.posonlyargs] + [a.arg for a in node.args.args]
-        kw_args = [a.arg for a in node.args.kwonlyargs]
-        params = pos_args + kw_args
-        defaults: dict[str, str] = {}
-        offset = len(pos_args) - len(node.args.defaults)
-        for idx, default_node in enumerate(node.args.defaults):
-            defaults[pos_args[offset + idx]] = ast.unparse(default_node)
-        for arg, kw_default in zip(node.args.kwonlyargs, node.args.kw_defaults, strict=True):
-            if kw_default is not None:
-                defaults[arg.arg] = ast.unparse(kw_default)
-        funcs[node.name] = (params, defaults)
-    return funcs
-
-
-def _parse_contract_spec(contract_file: Path) -> dict[str, object] | None:
-    match = _JSON_BLOCK_RE.search(contract_file.read_text(encoding="utf-8"))
-    if not match:
-        return None
-    data = json.loads(match.group(1))
-    return data if isinstance(data, dict) else None
-
-
-def _verify_api_functions(
-    mod_rel: Path,
-    mod_name: str,
-    api_file: Path,
-    spec: dict[str, object],
-) -> list[str]:
-    spec_funcs = spec.get("functions")
-    if not isinstance(spec_funcs, dict) or not spec_funcs:
-        return [f"contracts/{mod_name}.md: contract-spec.functions must be non-empty"]
-    actual_funcs = _extract_api_functions(api_file)
     violations: list[str] = []
-    for fn_name, fn_spec in spec_funcs.items():
-        if fn_name not in actual_funcs:
-            violations.append(f"{mod_rel}/api.py: missing contracted function '{fn_name}'")
+    for (_, prefix), items in sorted(groups.items()):
+        if len(items) < 2:
             continue
-        if not isinstance(fn_spec, dict):
-            continue
-        actual_params, actual_defaults = actual_funcs[fn_name]
-        if actual_params != fn_spec.get("params"):
+        ordered = sorted(items, key=lambda pair: pair[0])
+        nums = [n for n, _ in ordered]
+        if any(b - a == 1 for a, b in zip(nums, nums[1:], strict=False)):
+            names = [p.relative_to(repo_root).as_posix() for _, p in ordered]
             violations.append(
-                f"{mod_rel}/api.py:{fn_name}: params {actual_params} "
-                f"!= contract {fn_spec.get('params')}"
+                f"consecutive numbered split files for '{prefix}': {names}"
             )
-        expected_defaults = fn_spec.get("defaults", {})
-        if actual_defaults != expected_defaults:
-            violations.append(
-                f"{mod_rel}/api.py:{fn_name}: defaults {actual_defaults} "
-                f"!= contract {expected_defaults}"
-            )
-    return violations
-
-
-def _verify_single_contract(repo_root: Path, pkg_root: Path, contract_file: Path) -> list[str]:
-    mod_name = contract_file.stem
-    violations: list[str] = []
-    spec = _parse_contract_spec(contract_file)
-    if spec is None:
-        return [f"contracts/{contract_file.name}: missing JSON contract-spec block"]
-
-    mod_dir = pkg_root / "modules" / mod_name
-    mod_rel = mod_dir.relative_to(repo_root)
-    init_file = mod_dir / "__init__.py"
-    api_file = mod_dir / "api.py"
-    test_file = repo_root / "tests" / "contracts" / f"test_{mod_name}_contract.py"
-
-    if not api_file.exists():
-        violations.append(f"contracts/{contract_file.name}: missing {mod_rel}/api.py")
-    if not test_file.exists():
-        violations.append(
-            f"contracts/{contract_file.name}: missing {test_file.relative_to(repo_root)}"
-        )
-    if violations:
-        return violations
-
-    expected_exports = spec.get("exports")
-    actual_all = _extract_dunder_all(init_file) if init_file.exists() else None
-    if not isinstance(expected_exports, list) or not expected_exports:
-        violations.append(
-            f"contracts/{contract_file.name}: contract-spec.exports must be non-empty"
-        )
-    elif actual_all != set(expected_exports):
-        violations.append(
-            f"{mod_rel}/__init__.py: __all__ {sorted(actual_all or set())} "
-            f"!= contract exports {sorted(expected_exports)}"
-        )
-
-    violations.extend(_verify_api_functions(mod_rel, mod_name, api_file, spec))
-    test_tree = ast.parse(test_file.read_text(encoding="utf-8"), filename=str(test_file))
-    test_fns = [
-        n.name for n in test_tree.body
-        if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name.startswith("test_")
-    ]
-    if not test_fns:
-        violations.append(f"{test_file.relative_to(repo_root)}: contains 0 test_* functions")
-    return violations
-
-
-def check_contract_spec_alignment(repo_root: Path) -> list[str]:
-    pkg_root = find_package_root(repo_root)
-    if pkg_root is None:
-        return ["cannot determine single package under src/"]
-    contracts_root = repo_root / "contracts"
-    modules_root = pkg_root / "modules"
-    violations: list[str] = []
-    if contracts_root.exists():
-        for cf in sorted(contracts_root.glob("*.md")):
-            if cf.name == "README.md" or cf.name.startswith("_"):
-                continue
-            violations.extend(_verify_single_contract(repo_root, pkg_root, cf))
-    if modules_root.exists():
-        for mod_dir in sorted(modules_root.iterdir()):
-            if not mod_dir.is_dir() or mod_dir.name.startswith("_"):
-                continue
-            if not (contracts_root / f"{mod_dir.name}.md").exists():
-                rel = mod_dir.relative_to(repo_root)
-                violations.append(f"{rel}: missing contracts/{mod_dir.name}.md")
-    return violations
-
-
-def _has_required_marker(tree: ast.Module, marker: str) -> bool:
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Attribute) and node.attr == marker:
-            if isinstance(node.value, ast.Attribute) and node.value.attr == "mark":
-                return True
-    return False
-
-
-def _inspect_test_weakening(tree: ast.Module, rel: Path, allow_skip: bool) -> list[str]:
-    violations: list[str] = []
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
-            if node.func.attr == "raises" and node.args:
-                arg0 = node.args[0]
-                if isinstance(arg0, ast.Name) and arg0.id in {"Exception", "BaseException"}:
-                    violations.append(f"{rel}:{node.lineno}: broad pytest.raises({arg0.id})")
-            if not allow_skip and node.func.attr == "skip":
-                violations.append(f"{rel}:{node.lineno}: unauthorized pytest.skip()")
-        if not allow_skip and isinstance(node, ast.Attribute) and node.attr in {"skip", "xfail"}:
-            if isinstance(node.value, ast.Attribute) and node.value.attr == "mark":
-                violations.append(f"{rel}:{node.lineno}: unauthorized pytest.mark.{node.attr}")
-    return violations
-
-
-def check_test_integrity(repo_root: Path) -> list[str]:
-    marker_dirs: list[tuple[Path, str, bool]] = [
-        (repo_root / "tests" / "unit", "unit", False),
-        (repo_root / "tests" / "contracts", "contract", False),
-        (repo_root / "tests" / "integration", "integration", False),
-        (repo_root / "tests" / "system" / "sil", "sil", False),
-        (repo_root / "tests" / "system" / "hil", "hil", True),
-    ]
-    violations: list[str] = []
-    for folder, marker, allow_skip in marker_dirs:
-        if not folder.exists():
-            continue
-        for py_file in sorted(folder.rglob("*.py")):
-            if "__pycache__" in py_file.parts:
-                continue
-            rel = py_file.relative_to(repo_root)
-            tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=str(py_file))
-            violations.extend(_inspect_test_weakening(tree, rel, allow_skip))
-            if py_file.name.startswith("test_") and not _has_required_marker(tree, marker):
-                violations.append(f"{rel}: missing required '@pytest.mark.{marker}' / pytestmark")
     return violations
 
 
@@ -566,18 +511,30 @@ def check_source_line_budget_and_split_names(repo_root: Path) -> list[str]:
         line_count = len(file_path.read_text(encoding="utf-8").splitlines())
         if line_count > MAX_SRC_FILE_LINES:
             violations.append(f"{rel}: {line_count} lines (limit: {MAX_SRC_FILE_LINES})")
-        if file_path.stem != "__init__" and _NUMBERED_SPLIT_RE.search(file_path.stem):
+        if file_path.stem != "__init__" and _EXPLICIT_SPLIT_RE.search(file_path.stem):
             violations.append(
-                f"{rel}: numbered split filename '{file_path.name}' is forbidden "
-                f"(use meaningful responsibility names, not part_0/part_1 splitting)"
+                f"{rel}: numbered split filename '{file_path.name}' is forbidden"
             )
+    violations.extend(_find_consecutive_numbered_splits(files, repo_root))
     return violations
 
 
-def _top_level_public_funcs(file_path: Path) -> list[tuple[str, int]]:
+def _normalized_func_body(node: ast.FunctionDef | ast.AsyncFunctionDef) -> str:
+    body = list(node.body)
+    if (
+        body
+        and isinstance(body[0], ast.Expr)
+        and isinstance(body[0].value, ast.Constant)
+        and isinstance(body[0].value.value, str)
+    ):
+        body = body[1:]
+    return ast.dump(ast.Module(body=body, type_ignores=[]), include_attributes=False)
+
+
+def _top_level_public_funcs(file_path: Path) -> list[tuple[str, int, str]]:
     tree = ast.parse(file_path.read_text(encoding="utf-8"), filename=str(file_path))
     return [
-        (node.name, node.lineno)
+        (node.name, node.lineno, _normalized_func_body(node))
         for node in tree.body
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
         and not node.name.startswith("_")
@@ -592,7 +549,7 @@ def _collect_shared_func_names(repo_root: Path, pkg_root: Path) -> dict[str, Pat
     for py_file in sorted(shared_dir.rglob("*.py")):
         if py_file.name == "__init__.py" or "__pycache__" in py_file.parts:
             continue
-        for fn_name, _ in _top_level_public_funcs(py_file):
+        for fn_name, _, _ in _top_level_public_funcs(py_file):
             shared_funcs[fn_name] = py_file.relative_to(repo_root)
     return shared_funcs
 
@@ -602,7 +559,7 @@ def check_no_duplicate_helper_functions(repo_root: Path) -> list[str]:
     if pkg_root is None:
         return []
     shared_funcs = _collect_shared_func_names(repo_root, pkg_root)
-    seen_in_modules: dict[str, tuple[str, Path]] = {}
+    seen_in_modules: dict[tuple[str, str], tuple[str, Path]] = {}
     violations: list[str] = []
     modules_dir = pkg_root / "modules"
     if not modules_dir.exists():
@@ -612,20 +569,21 @@ def check_no_duplicate_helper_functions(repo_root: Path) -> list[str]:
             continue
         mod_name = py_file.relative_to(modules_dir).parts[0]
         rel = py_file.relative_to(repo_root)
-        for fn_name, lineno in _top_level_public_funcs(py_file):
+        for fn_name, lineno, norm_body in _top_level_public_funcs(py_file):
             if fn_name in shared_funcs:
                 violations.append(
                     f"{rel}:{lineno}: duplicates shared function '{fn_name}' "
                     f"(already in {shared_funcs[fn_name]})"
                 )
-            elif fn_name in seen_in_modules and seen_in_modules[fn_name][0] != mod_name:
-                prev_mod, prev_rel = seen_in_modules[fn_name]
-                violations.append(
-                    f"{rel}:{lineno}: helper '{fn_name}' duplicated across modules "
-                    f"'{prev_mod}' ({prev_rel}) and '{mod_name}' -> promote to shared/funcs/"
-                )
+            elif (fn_name, norm_body) in seen_in_modules:
+                prev_mod, prev_rel = seen_in_modules[(fn_name, norm_body)]
+                if prev_mod != mod_name:
+                    violations.append(
+                        f"{rel}:{lineno}: identical helper '{fn_name}' duplicated across "
+                        f"'{prev_mod}' ({prev_rel}) and '{mod_name}' -> promote to shared/funcs/"
+                    )
             else:
-                seen_in_modules[fn_name] = (mod_name, rel)
+                seen_in_modules[(fn_name, norm_body)] = (mod_name, rel)
     return violations
 
 

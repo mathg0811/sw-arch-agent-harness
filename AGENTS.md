@@ -28,8 +28,8 @@
 ## 3. 절대 금지 (위반 필요 시 즉시 중단 후 보고)
 1. 승인 없는 `contracts/*` 및 공개 시그니처·endpoint·단위·좌표계·에러 코드 변경
 2. 예외를 삼키고 기본값(`None`, `0`, `""`, `[]`, `{}`)으로 치환하는 임시 fallback, `contextlib.suppress`, `hold-last` 우회
-3. 기존 테스트의 assertion 삭제, `pytest.raises(Exception)` 광역화, 허용 오차(`atol`/`rtol`) 완화, 무단 `skip`, `# noqa`로 복잡도·예외 규칙 억제
-4. 선언한 허용 경로 밖의 파일 수정 및 PR/CI·아키텍처 게이트 우회
+3. 기존 테스트의 assertion 삭제, `pytest.raises(Exception)` 광역화, 허용 오차(`atol`/`rtol`) 완화, 무단 `skip`/`skipif`/`importorskip`, `# noqa` / `# ruff: noqa`로 복잡도·예외 규칙 억제
+4. 선언한 허용 경로 밖의 파일 수정, PR/CI·아키텍처 게이트 우회, 및 **에이전트의 PR 직접 머지** (머지는 반드시 사람이 검토 후 수행)
 
 ## 4. 오버엔지니어링 브레이크 & 회로 차단기
 - **최소 변경 원칙:** 요청되지 않은 추상화, 1회용 래퍼, 불필요한 옵션 플래그를 추가하지 않는다.
@@ -42,4 +42,4 @@
   - `목표:` / `수정 허용 경로:` / `계약 변경 여부:` / `실행할 검증 명령어:`
 - **새 모듈 추가 2단계:** (1) `contracts/_TEMPLATE.md` 기반 계약 초안 작성 및 사람 승인 → (2) `src/<pkg>/modules/<m>/` 및 `tests/contracts/test_<m>_contract.py` 구현.
 - 범위 밖 기존 파일에서 드리프트 발견 시 수정하지 말고 `STATE/HANDOFF.md` `DEFER`에 기록(중대한 계약 훼손이면 즉시 중단·보고).
-- 모든 작업은 `.github/workflows/ci.yml`의 전 계층 게이트(`ruff`, `mypy src tests`, `architecture`, `unit`, `contracts`, `integration`, `sil`)를 통과하고 PR을 거쳐 사람 머지 승인을 받아야 완료로 인정한다.
+- 모든 작업은 `.github/workflows/ci.yml`의 전 계층 게이트(`python -m tests.architecture`, `ruff`, `mypy src tests`, `architecture`, `unit`, `contracts`, `integration`, `sil`)를 통과하고 PR을 거쳐 사람 머지 승인을 받아야 완료로 인정한다.

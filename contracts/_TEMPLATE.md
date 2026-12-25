@@ -14,10 +14,15 @@
   "module": "<module_name>",
   "version": "1.0.0",
   "exports": ["<InputType>", "<OutputType>", "<entry_fn>"],
+  "dataclasses": {
+    "<InputType>": ["values"],
+    "<OutputType>": ["result"]
+  },
   "functions": {
     "<entry_fn>": {
       "params": ["payload", "timeout_ms"],
-      "defaults": {"timeout_ms": "1000"}
+      "defaults": {"timeout_ms": "1000"},
+      "returns": "<OutputType>"
     }
   },
   "errors": ["InvalidInputError"]
