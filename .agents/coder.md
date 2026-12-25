@@ -7,7 +7,7 @@
 - 실행할 검증 명령어:
 
 ## 2. 구현 전 필수 확인
-1. 대상 모듈의 `contracts/<module>.md`와 `STATE/HANDOFF.md`를 먼저 읽는다.
+1. 대상 모듈의 `contracts/<module>.md`와 `STATE/HANDOFF.md`를 먼저 읽는다(필요 시 `STATE/MILESTONES.md`로 전체 목표 확인).
 2. 신규 유틸/연산 함수를 작성하기 전에 **`src/shared/funcs/`** 를 조회해 기존 공용 함수가 있으면 재사용한다.
 3. 공용 함수 수정이 불가피하면 영향 받는 **전체 모듈의 계약·통합 테스트**를 검증 명령어에 포함한다.
 4. 테스트 추가 시 해당 폴더(`tests/<layer>/README.md`)의 템플릿 가이드를 따른다.
@@ -40,7 +40,7 @@
 5. `pytest tests/contracts/ -m contract`
 6. `pytest tests/integration/ -m integration`
 7. `pytest tests/system/sil/ -m sil`
-8. `STATE/HANDOFF.md` 갱신
+8. `STATE/HANDOFF.md` 갱신 (마일스톤 완료 기준을 달성한 경우 `STATE/MILESTONES.md` 검증 증적도 함께 기록)
 
 ## 7. 반환 포맷 (완료 또는 중단 시)
 - **변경 파일:** (경로 — 1줄 요약)

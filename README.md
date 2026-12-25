@@ -36,3 +36,16 @@ uv run pytest tests/system/sil/ -m sil
 | 모듈 계약 | `tests/contracts/` | 단일 모듈 Golden·경계값·결함 주입·어댑터 적합성 검증 |
 | 모듈 통합 | `tests/integration/` | 다중 모듈 데이터 플로우 및 실제 어댑터 연동 검증 |
 | 앱 / 시스템 | `tests/system/sil/` · `hil/` | 가상 시뮬레이션(SIL, CI 포함) 및 실장비 벤치(HIL, 별도 분리) |
+
+## 상태·마일스톤 관리
+- `ROADMAP.md` — **이 하네스 저장소 자체**의 M1~M4 개발 로드맵 (새 프로젝트 복제 시 삭제)
+- `STATE/MILESTONES.md` — **새 프로젝트용** 중·장기 마일스톤 및 검증 증적표 템플릿
+- `STATE/HANDOFF.md` — 단기 세션 핸드오프, Scope Lock, `DEFER` 부채 백로그
+
+## 새 프로젝트로 이식할 때 체크리스트
+1. `ROADMAP.md` 삭제 후 `STATE/MILESTONES.md`에 새 프로젝트 마일스톤 작성
+2. `pyproject.toml`의 `project.name`과 `.github/CODEOWNERS` 소유자 갱신
+3. `contracts/_TEMPLATE.md`를 복사해 첫 실모듈 계약서 작성 (`sample_*` 참조 파일은 필요 시 제거)
+4. `docs/ARCHITECTURE.md` 모듈 매트릭스 및 `STATE/HANDOFF.md` Scope Lock 초기화
+5. 위 검증 명령 전체 PASS 확인 후 첫 커밋
+
