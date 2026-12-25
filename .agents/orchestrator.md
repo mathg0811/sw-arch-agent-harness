@@ -4,8 +4,9 @@
 **여러 Coder 에이전트를 병렬 실행**할 때만 오케스트레이터가 아래 규칙으로 작업을 분배·통제한다.
 
 ## 1. 작업 분할 원칙 (충돌 원천 차단)
-- **모듈 경계 단위 분할:** 서로 다른 Coder에게 **동일한 `src/modules/<m>/` 또는 동일한 `contracts/<m>.md`** 를 동시에 배정하지 않는다.
-- 공용 영역(`src/shared/funcs/`, `pyproject.toml`, `contracts/_shared.md`) 수정이 필요하면 병렬 작업 전에 **선행 단일 슬라이스**로 먼저 머지한다.
+- **모듈 경계 단위 분할:** 서로 다른 Coder에게 **동일한 `src/<pkg>/modules/<m>/` 또는 동일한 `contracts/<m>.md`** 를 동시에 배정하지 않는다.
+- 공용 영역(`src/<pkg>/shared/funcs/`, `pyproject.toml`, `contracts/_shared.md`) 수정이 필요하면 병렬 작업 전에 **선행 단일 슬라이스**로 먼저 머지한다.
+- 병렬 Coder는 `STATE/HANDOFF.md`를 직접 동시 수정하지 않는다(병합 충돌 방지). 오케스트레이터가 통합 PR 단계에서만 `STATE/HANDOFF.md`를 일괄 갱신한다.
 - 각 작업 지시서에는 반드시 **(1) 목표, (2) 허용 경로, (3) 대상 계약서, (4) 필수 통과 게이트**를 명시한다.
 
 ## 2. `git worktree` 격리 규칙
@@ -19,12 +20,12 @@ git worktree remove .worktrees/task-<id>
 git branch -d feat/task-<id>
 ```
 - `.worktrees/`는 `.gitignore`에 등록되어 있어야 한다.
-- 각 Coder는 자신의 worktree 안에서 로컬 게이트(`ruff`, `mypy`, `pytest`)를 통과시킨 뒤에만 리뷰를 요청한다.
+- 각 Coder는 자신의 worktree 안에서 로컬 게이트(`ruff`, `mypy src tests`, `pytest`)를 통과시킨 뒤에만 리뷰를 요청한다.
 
-## 3. 리뷰 & 통합 순서
+## 3. 리뷰 & 통합 순서 (사람 승인 필수)
 1. Coder 완료 → 오케스트레이터가 최신 `main` 기준으로 rebase하여 충돌 여부를 조기 노출한다.
 2. **Reviewer (Mode A)** 를 격리된 컨텍스트로 호출해 `git diff` + 계약서 기반으로 `PASS` 판정을 받는다.
-3. `PASS` 된 브랜치만 `main`에 통합하고, 통합 직후 전체 게이트(`architecture`, `unit`, `contracts`, `integration`, `sil`)를 재실행한다.
+3. AI Reviewer `PASS`만으로 `main`에 직접 푸시/머지하지 않는다. **반드시 PR을 생성해 GitHub Actions CI 통과 및 사람 머지 승인(Branch Protection Ruleset)을 거쳐 `main`에 통합**한다.
 
 ## 4. 회로 차단기 (Circuit Breaker) & 가설 고갈
 - 단일 Coder의 자동 수정 루프는 최대 **3회**, Reviewer 피드백 왕복은 최대 **2회**로 제한한다.

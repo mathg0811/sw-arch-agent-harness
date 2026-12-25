@@ -1,18 +1,14 @@
 # Architecture Fitness Functions (`tests/architecture/`)
 
-이 디렉터리는 코드의 동작(Behavior)이 아니라 **저장소 전체의 구조·위상(Topology)** 을
+이 디렉터리는 코드의 동작(Behavior)이 아니라 **저장소 전체의 구조·위상(Topology)과 계약·테스트 무결성**을
 Python `ast` 정적 파싱으로 자동 감시하는 **아키텍처 적합성 함수(Fitness Functions)** 를 둔다.
 
-## 검사 항목
-1. **계층 방향:** `modules`/`adapters` -> `apps` 금지, `modules <-> adapters` 직접 import 금지, `shared` 역방향 금지
-2. **모듈 간 순환 참조(DAG):** `modules/A -> modules/B -> modules/A` 사이클 탐지
-3. **모듈 내부 캡슐화:** 타 모듈의 `_*` (`_funcs/`, `_ports.py` 등) 직접·상대 import 금지
-4. **환경변수 직접 읽기 금지:** `src/modules/**` 내 `os.environ`, `os.getenv`, `from os import ...` 차단
-5. **조용한 예외 삼킴 차단:** broad `except`에서 `pass` 또는 `None`/`0`/`""`/`[]`/`{}` 반환 차단
-6. **계약-모듈-테스트 1:1 매핑:** `contracts/<m>.md` <-> `src/modules/<m>/api.py` <-> `tests/contracts/test_<m>_contract.py`
-7. **물리적 비대화 브레이크:** `src/**` 단일 `.py` 파일 **300줄 초과** 차단
-8. **UTF-8 BOM 재유입 차단**
-
-## Coder Agent 지침
-- 실패 시 에러 메시지의 `Remediation:` 안내를 먼저 따른다.
-- 이 테스트를 완화하거나 우회하지 않는다. 예외가 정말 필요하면 `.github/ISSUE_TEMPLATE/architecture_drift.md`로 Git Issue를 등록해 승인을 받는다.
+## 검사 항목 (`_checks.py` / `test_boundaries.py`)
+1. **단일 패키지 & Allowlist 강제:** `src/` 아래에는 단일 프로젝트 패키지 폴더(`src/<pkg>/`, 예: `src/app_harness/`)만 허용하고, 그 하위는 `apps`, `modules`, `adapters`, `shared` 4계층만 허용
+2. **Import 정규화 기반 계층·순환 참조 검사:** 상대 import 및 `from <pkg>.modules import b`까지 해석해 계층 위반·순환 참조(DFS)·`apps`/`타 모듈 -> modules/*/_*` 차단
+3. **순수 계층 환경변수·외부 I/O 차단:** `modules`/`shared` 내 `os.environ`/`os.getenv`, 외부 I/O 라이브러리 및 `open()`/`.write_text()` 등 파일 I/O 차단
+4. **예외 삼킴 및 `# noqa` 무력화 차단:** 다중 문장 broad `except` 무재발생, `contextlib.suppress`, `# noqa`로 복잡도/예외 규칙 억제 차단
+5. **기계적 계약 대조:** `contracts/<m>.md`의 `contract-spec` JSON 블록과 `modules/<m>/api.py` 시그니처·기본값·`__all__` 및 계약 테스트 존재(1개 이상 `test_*`) 자동 대조
+6. **테스트 무결성 게이트:** 계층별 `@pytest.mark.*` 마커 누락, `pytest.raises(Exception)` 광역화, 무단 `skip`/`xfail` 차단
+7. **비대화·쪼개기·중복 브레이크:** 단일 파일 300줄 초과, `part_0.py`/`part_1.py` 같은 의미 없는 연번 분할 파일명 차단, `shared/funcs/` 및 모듈 `_funcs/` 간 중복 함수명 탐지, UTF-8 BOM 차단
+8. **자가 회귀 테스트 (`test_gate_self_checks.py`):** 주요 우회 공격 패턴을 임시 저장소에서 실제로 탐지하는지 게이트 자체를 검증

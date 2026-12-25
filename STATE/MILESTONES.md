@@ -18,8 +18,8 @@
 - **목표:** (이 마일스톤이 달성할 시스템/모듈 단위 가치 1~2줄)
 - **관련 계약서:** `contracts/<module>.md`
 - **완료 기준 (Exit Criteria):**
-  - [ ] 대상 모듈 계약서 작성 및 승인 (`CODEOWNERS`)
-  - [ ] 구현 완료 및 `ruff` / `mypy --strict` / `architecture` 게이트 통과
+  - [ ] 대상 모듈 계약서 작성 및 승인 (PR / Issue)
+  - [ ] 구현 완료 및 `ruff` / `mypy src tests --strict` / `architecture` 게이트 통과
   - [ ] `unit` / `contracts` / `integration` / `sil` 테스트 통과
   - [ ] Reviewer (`Mode A`) `PASS` 판정
 - **검증 증적 (완료 시 기록):**

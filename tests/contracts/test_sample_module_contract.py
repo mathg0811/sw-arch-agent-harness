@@ -2,40 +2,68 @@ from __future__ import annotations
 
 import math
 from collections.abc import Sequence
+from dataclasses import dataclass
+from types import SimpleNamespace
 from typing import cast
 
 import pytest
 
-from adapters.sample_adapter import InMemorySampleAdapter
-from modules.sample_module import AdapterProtocol, SampleInput, SampleOutput, run_sample
-from shared.errors import (
+from app_harness.adapters.sample_adapter import InMemorySampleAdapter
+from app_harness.modules.sample_module import (
+    AdapterProtocol,
+    AdapterResultProtocol,
+    SampleInput,
+    SampleOutput,
+    run_sample,
+)
+from app_harness.shared.errors import (
     ContractViolationError,
+    DependencyFailureError,
     DependencyTimeoutError,
     InvalidInputError,
 )
+from app_harness.shared.types import NormalizedVector
 
 pytestmark = pytest.mark.contract
 
 
+@dataclass(frozen=True, slots=True)
+class _FakeResult:
+    score: float
+    items: list[float]
+
+
 class _GoldenFakeAdapter:
-    def infer(self, values: Sequence[float], timeout_ms: int) -> tuple[float, list[float]]:
+    def infer(self, values: Sequence[float], timeout_ms: int) -> _FakeResult:
         _ = timeout_ms
         items = [float(v) for v in values]
-        return sum(items) / len(items), items
+        return _FakeResult(score=sum(items) / len(items), items=items)
 
 
 class _TimeoutAdapter:
-    def infer(self, values: Sequence[float], timeout_ms: int) -> tuple[float, list[float]]:
+    def infer(self, values: Sequence[float], timeout_ms: int) -> _FakeResult:
         raise DependencyTimeoutError(f"timed out after {timeout_ms}ms for {len(values)} values")
+
+
+class _StdTimeoutErrorAdapter:
+    def infer(self, values: Sequence[float], timeout_ms: int) -> _FakeResult:
+        _ = (values, timeout_ms)
+        raise TimeoutError("socket timed out")
+
+
+class _ConnectionFailureAdapter:
+    def infer(self, values: Sequence[float], timeout_ms: int) -> _FakeResult:
+        _ = (values, timeout_ms)
+        raise ConnectionError("backend unreachable")
 
 
 class _BadOutputAdapter:
     def __init__(self, bad_result: object) -> None:
         self._bad_result = bad_result
 
-    def infer(self, values: Sequence[float], timeout_ms: int) -> tuple[float, list[float]]:
+    def infer(self, values: Sequence[float], timeout_ms: int) -> AdapterResultProtocol:
         _ = (values, timeout_ms)
-        return cast(tuple[float, list[float]], self._bad_result)
+        return cast(AdapterResultProtocol, self._bad_result)
 
 
 # 1. Golden 정상 입력 + 4. 어댑터 적합성 (Fake & 실제 어댑터 교차 검증)
@@ -54,7 +82,7 @@ def test_golden_and_adapter_compliance(adapter: AdapterProtocol) -> None:
     assert result.items == [1.0, 2.0, 3.0]
 
 
-# 2. 경계값·비정상 입력
+# 2. 경계값·비정상 입력 (비시퀀스, 오버플로, NaN/Inf 포함)
 @pytest.mark.parametrize("timeout_ms", [0, -1, -100, True])
 def test_non_positive_or_bool_timeout_raises_invalid_input(timeout_ms: int) -> None:
     with pytest.raises(InvalidInputError):
@@ -68,27 +96,44 @@ def test_non_positive_or_bool_timeout_raises_invalid_input(timeout_ms: int) -> N
         (float("nan"),),
         (1.0, float("inf")),
         (float("-inf"), 2.0),
+        (10**400,),
+        5,
+        "123",
     ],
 )
-def test_invalid_values_raise_invalid_input(bad_values: tuple[float, ...]) -> None:
+def test_invalid_values_raise_invalid_input(bad_values: object) -> None:
+    payload = SampleInput(values=cast(NormalizedVector, bad_values))
     with pytest.raises(InvalidInputError):
-        run_sample(SampleInput(values=bad_values), adapter=_GoldenFakeAdapter())
+        run_sample(payload, adapter=_GoldenFakeAdapter())
 
 
-# 3. 결함 주입 (Fault Injection)
-def test_adapter_timeout_propagates_dependency_timeout_error() -> None:
+# 3. 결함 주입 (타임아웃, 외부 연결 장애, 손상된 어댑터 출력)
+@pytest.mark.parametrize(
+    "adapter",
+    [
+        pytest.param(_TimeoutAdapter(), id="contract-timeout"),
+        pytest.param(_StdTimeoutErrorAdapter(), id="builtin-timeout"),
+        pytest.param(InMemorySampleAdapter(simulated_delay_ms=100), id="real-adapter-timeout"),
+    ],
+)
+def test_adapter_timeout_maps_to_dependency_timeout_error(adapter: AdapterProtocol) -> None:
     with pytest.raises(DependencyTimeoutError):
-        run_sample(SampleInput(values=(1.0, 2.0)), adapter=_TimeoutAdapter(), timeout_ms=50)
+        run_sample(SampleInput(values=(1.0, 2.0)), adapter=adapter, timeout_ms=10)
+
+
+def test_adapter_external_error_maps_to_dependency_failure_error() -> None:
+    with pytest.raises(DependencyFailureError):
+        run_sample(SampleInput(values=(1.0,)), adapter=_ConnectionFailureAdapter())
 
 
 @pytest.mark.parametrize(
     "bad_result",
     [
-        (float("nan"), [1.0]),
-        (float("inf"), [1.0]),
-        (1.0, None),
-        (1.0, [float("nan")]),
-        "not-a-tuple",
+        SimpleNamespace(score=float("nan"), items=[1.0]),
+        SimpleNamespace(score=float("inf"), items=[1.0]),
+        SimpleNamespace(score=1.0, items=None),
+        SimpleNamespace(score=1.0, items=[float("nan")]),
+        "not-a-result-object",
     ],
 )
 def test_invalid_adapter_output_raises_contract_violation(bad_result: object) -> None:

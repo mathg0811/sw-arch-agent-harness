@@ -2,13 +2,13 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
-from shared.errors import ContractViolationError, InvalidInputError
-from shared.funcs.numeric import (
+from app_harness.shared.errors import ContractViolationError, InvalidInputError
+from app_harness.shared.funcs.numeric import (
     ensure_finite_float,
     ensure_finite_vector,
     ensure_positive_int,
 )
-from shared.types import FiniteFloat, Milliseconds, NormalizedVector
+from app_harness.shared.types import FiniteFloat, Milliseconds, NormalizedVector
 
 
 def validate_module_inputs(
@@ -21,11 +21,14 @@ def validate_module_inputs(
 
 
 def validate_adapter_output(raw_result: object) -> tuple[FiniteFloat, list[FiniteFloat]]:
-    """Enforce adapter output invariants and map violations to ContractViolationError."""
-    if not isinstance(raw_result, tuple) or len(raw_result) != 2:
-        raise ContractViolationError("adapter output must be a (score, items) 2-tuple")
+    """Enforce named adapter output invariants and map violations to ContractViolationError."""
+    if not hasattr(raw_result, "score") or not hasattr(raw_result, "items"):
+        raise ContractViolationError(
+            "adapter output must expose 'score' and 'items' attributes"
+        )
 
-    raw_score, raw_items = raw_result
+    raw_score = raw_result.score
+    raw_items = raw_result.items
     try:
         score = ensure_finite_float(raw_score, field_name="adapter.score")
     except InvalidInputError as exc:

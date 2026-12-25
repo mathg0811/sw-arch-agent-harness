@@ -4,7 +4,7 @@ import os
 
 import pytest
 
-from apps.sample_app.main import run_app
+from app_harness.apps.sample_app.main import build_default_adapter, run_app
 
 pytestmark = pytest.mark.hil
 
@@ -21,5 +21,6 @@ def test_sample_app_hil_bench_template() -> None:
     if os.environ.get("HIL_BENCH_READY") != "1":
         pytest.skip("HIL bench hardware not attached (set HIL_BENCH_READY=1 on dedicated runner)")
 
-    result = run_app(values=(1.0, 2.0, 3.0), timeout_ms=1000)
+    adapter = build_default_adapter()
+    result = run_app(values=(1.0, 2.0, 3.0), timeout_ms=1000, adapter=adapter)
     assert result.score == pytest.approx(2.0, abs=1e-6)
