@@ -2,35 +2,44 @@
 
 세션 길이·모델 변경과 무관하게 모든 에이전트가 따르는 불변 규칙이다.
 
-## 1. 3단 계층 원칙 (평면 1단계 계약)
-- `src/apps/<app>/`: [앱] 요구사항 대응, 설정 주입, 모듈 흐름(`flow.py`)·진입점(`main.py`) 조립. 도메인 연산 금지.
-- `src/modules/<mod>/`: [모듈] `contracts/<mod>.md`가 최상위 진실 원천인 독립 단위.
-  - `api.py`: 외부 공개 진입점(계약서와 1:1). `__init__.py`는 계약된 심볼만 re-export.
-  - `_funcs/`: 해당 모듈 전용 내부 함수 공간 (타 모듈 참조 금지).
-  - `_ports.py`: 외부 어댑터에 요구하는 `Protocol` 정의 (필요 시).
-- `src/adapters/<adp>/`: 외부 SDK, DB, 하드웨어, 모델 런타임, 파일/네트워크 I/O 격리.
-- `src/shared/`: [공용] 순수 `errors.py`, `types.py`, `funcs/` (안정적 공용 순수 함수). 도메인 정책·외부 I/O 금지.
-- 서브모듈 계약 금지. 교체 단위면 독립 모듈로 승격하고, 아니면 `_funcs/` 내부 파일로만 나눈다.
+## 0. 작업별 필독 문서 인덱스
+- 구현·디버깅: `.agents/coder.md` + 대상 `contracts/<mod>.md` + `STATE/HANDOFF.md`
+- 리뷰·전수 감사·복구: `.agents/reviewer.md` (Mode A / Mode B)
+- 병렬 멀티에이전트: `.agents/orchestrator.md` (단일 순차 작업 시 미사용)
+- 구조·테스트 기준: `docs/ARCHITECTURE.md`, `tests/<layer>/README.md`, `STATE/MILESTONES.md`
+
+## 1. 3단 계층 원칙 (단일 패키지 `src/<pkg>/` + 평면 1단계 계약)
+`src/` 아래에는 단일 프로젝트 패키지 폴더(`src/<pkg>/`, 현재 `src/app_harness/`)만 두며 그 하위는 아래 4계층만 허용한다.
+- `apps/<app>/`: [앱] 요구사항 대응, **유일한 환경변수·설정 로딩 경계**, 어댑터 조립(`main.py`)·모듈 흐름(`flow.py`). 도메인 연산 금지.
+- `modules/<mod>/`: [모듈] `contracts/<mod>.md`가 최상위 진실 원천인 독립 단위.
+  - `api.py`: 외부 공개 진입점(계약서의 `contract-spec` 블록과 1:1 기계 검증). `__init__.py`는 계약된 심볼만 `__all__`로 re-export.
+  - `_funcs/`: 해당 모듈 전용 내부 함수 공간 (앱 및 타 모듈 참조 금지).
+  - `_ports.py`: 외부 어댑터에 요구하는 구조적 `Protocol` 정의 (필요 시).
+- `adapters/<adp>/`: 외부 SDK, DB, 하드웨어, 모델 런타임, 파일/네트워크 I/O 격리. 자체 이름 있는 출력 DTO를 제공한다.
+- `shared/`: [공용] 순수 `errors.py`, `types.py`, `funcs/`. 도메인 정책·외부 I/O 금지.
+- 서브모듈 계약은 금지한다.
 
 ## 2. 의존성 및 중복 방지 규칙
-- 허용 방향: `apps` -> `modules` / `adapters` -> `shared` (`modules <-> adapters` 직접 import 및 모듈 간 순환 참조 금지).
-- 금지: 역방향 import, 타 모듈 내부(`_*`) 직접 참조, `os.environ` / `os.getenv` 직접 읽기.
-- **공용 함수 선조회:** 신규 유틸/연산 함수를 작성하기 전에 `src/shared/funcs/`를 먼저 확인해 중복 생성을 막는다.
-- 상속보다 합성(Composition). 서로 다른 도메인 요구를 옵션 플래그로 한 함수에 뭉치지 않는다.
+- 허용 방향: `apps` -> `modules` / `adapters` -> `shared` (`modules <-> adapters` 직접 import, 모듈 간 순환 참조, `apps -> modules/*/_*` 금지).
+- 환경변수(`os.environ`, `os.getenv`): `apps/` 진입점에서만 읽어 불변 `Config`로 주입한다. `modules/`·`shared/` 내 직접 읽기 금지.
+- 외부 I/O(`sqlite3`, `urllib`, `requests`, `socket`, `subprocess`, 파일 쓰기 등): `adapters/`에만 허용하며 `modules/`·`shared/` 내 직접 호출 금지.
+- **공용 함수 선조회:** 신규 유틸/연산 작성 전 `shared/funcs/`를 먼저 확인해 중복 생성을 막는다.
 
 ## 3. 절대 금지 (위반 필요 시 즉시 중단 후 보고)
 1. 승인 없는 `contracts/*` 및 공개 시그니처·endpoint·단위·좌표계·에러 코드 변경
-2. 예외를 삼키고 기본값(`None`, `0`, `""`, `[]`, `{}`)으로 치환하는 임시 fallback 및 `hold-last` 우회
-3. 기존 테스트의 assertion 삭제, 예외 타입 광역화, 허용 오차(`atol`/`rtol`) 임의 완화
-4. 선언한 허용 경로 밖의 파일 수정·리팩터링 및 PR/CI·아키텍처 게이트 우회
+2. 예외를 삼키고 기본값(`None`, `0`, `""`, `[]`, `{}`)으로 치환하는 임시 fallback, `contextlib.suppress`, `hold-last` 우회
+3. 기존 테스트의 assertion 삭제, `pytest.raises(Exception)` 광역화, 허용 오차(`atol`/`rtol`) 완화, 무단 `skip`, `# noqa`로 복잡도·예외 규칙 억제
+4. 선언한 허용 경로 밖의 파일 수정 및 PR/CI·아키텍처 게이트 우회
 
-## 4. 오버엔지니어링 브레이크 & 회로 차단기 (Circuit Breaker)
+## 4. 오버엔지니어링 브레이크 & 회로 차단기
 - **최소 변경 원칙:** 요청되지 않은 추상화, 1회용 래퍼, 불필요한 옵션 플래그를 추가하지 않는다.
-- **물리적 상한:** `src/` 파일 300줄, 순환복잡도(`C901`) 10, 함수 분기(`PLR0912`) 12, 인자(`PLR0913`) 6 초과 금지.
-- **회로 차단기:** 동일 실패를 **3회** 연속 수정해도 해결되지 않거나 물리적 상한에 걸리면 즉시 중단하고, 원인과 대안을 사용자에게 보고한 뒤 `.github/ISSUE_TEMPLATE/architecture_drift.md` 형식으로 Git Issue 등록을 제안한다.
+- **물리적 상한:** `src/` 단일 파일 300줄, 순환복잡도(`C901`) 10, 분기(`PLR0912`) 12, 인자(`PLR0913`) 6, 문장(`PLR0915`) 50 초과 금지. `part_0.py` 같은 의미 없는 연번 분할 파일명 및 중복 헬퍼 함수 생성 금지.
+  - 상한 도달 시 **1차로 허용 경로 내 의미 있는 책임 분리(`_funcs/` 등)로 해소**하고, 단순 분리로 해소되지 않으면 **즉시 중단·보고** 후 `.github/ISSUE_TEMPLATE/architecture_drift.md`로 Git Issue를 제안한다.
+- **회로 차단기:** 동일 실패를 **3회** 연속 수정해도 해결되지 않으면 즉시 중단·보고 후 Git Issue를 제안한다.
 
-## 5. 작업 전·후 계약 점검, CI 준수 & 드리프트 처리
-- 코드 수정 전: 대상 `contracts/<module>.md`와 `STATE/HANDOFF.md`를 확인하고 4줄 선언을 출력한다.
-- 모든 작업은 `.github/workflows/ci.yml`에 정의된 전 계층 게이트(`ruff`, `mypy`, `architecture`, `unit`, `contracts`, `integration`, `sil`)를 통과해야 완료로 인정한다.
-- 작업 중 접근 파일에서 계약 위반·중복 함수·오버엔지니어링을 스캔한다. 수정 범위 내이면 즉시 정리하고, 범위 밖이면 고치지 말고 `STATE/HANDOFF.md` 부채 표에 기록(필요 시 Git Issue화)한다.
-- 반복되는 드리프트는 문장 추가 대신 `tests/architecture/` 또는 `pyproject.toml` 린트 규칙으로 승격한다.
+## 5. 작업 전 4줄 선언, 새 모듈 절차 & 드리프트 처리
+- 코드 수정 전 아래 4줄을 출력한다:
+  - `목표:` / `수정 허용 경로:` / `계약 변경 여부:` / `실행할 검증 명령어:`
+- **새 모듈 추가 2단계:** (1) `contracts/_TEMPLATE.md` 기반 계약 초안 작성 및 사람 승인 → (2) `src/<pkg>/modules/<m>/` 및 `tests/contracts/test_<m>_contract.py` 구현.
+- 범위 밖 기존 파일에서 드리프트 발견 시 수정하지 말고 `STATE/HANDOFF.md` `DEFER`에 기록(중대한 계약 훼손이면 즉시 중단·보고).
+- 모든 작업은 `.github/workflows/ci.yml`의 전 계층 게이트(`ruff`, `mypy src tests`, `architecture`, `unit`, `contracts`, `integration`, `sil`)를 통과하고 PR을 거쳐 사람 머지 승인을 받아야 완료로 인정한다.

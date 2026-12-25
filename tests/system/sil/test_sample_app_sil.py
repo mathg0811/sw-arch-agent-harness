@@ -5,8 +5,8 @@ from dataclasses import dataclass
 
 import pytest
 
-from apps.sample_app.main import run_app
-from shared.types import FiniteFloat, Milliseconds, NormalizedVector
+from app_harness.apps.sample_app.main import build_default_adapter, run_app
+from app_harness.shared.types import FiniteFloat, Milliseconds, NormalizedVector
 
 pytestmark = pytest.mark.sil
 
@@ -35,8 +35,9 @@ SIL_SCENARIOS = [
 
 @pytest.mark.parametrize("scenario", SIL_SCENARIOS, ids=lambda s: s.name)
 def test_sample_app_sil_scenarios(scenario: SilScenario) -> None:
+    adapter = build_default_adapter()
     started = time.perf_counter()
-    result = run_app(values=scenario.values, timeout_ms=scenario.timeout_ms)
+    result = run_app(values=scenario.values, timeout_ms=scenario.timeout_ms, adapter=adapter)
     elapsed_ms = (time.perf_counter() - started) * 1000.0
 
     assert result.score == pytest.approx(scenario.expected_score, abs=scenario.atol)

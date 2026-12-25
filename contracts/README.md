@@ -1,7 +1,7 @@
 # Contracts Guide
 
 - 모듈 1개당 계약서 1개(`contracts/<module>.md`)만 둔다. 서브모듈 계약서는 만들지 않는다.
-- 새 모듈 계약서 작성 시 `contracts/_TEMPLATE.md`를 복사해서 사용한다.
-- 모든 계약서는 `src/modules/<module>/api.py` 및 `tests/contracts/test_<module>_contract.py`와 1:1로 대응해야 한다(`tests/architecture/test_boundaries.py`에서 강제).
-- 계약서는 코드보다 상위의 진실 원천이다. 계약 변경 시 버전(`MAJOR.MINOR.PATCH`)을 올리고 Breaking 여부를 기록하며, `.github/CODEOWNERS` 승인(또는 Git Issue 승인)을 거친다.
+- 새 모듈 추가 시 반드시 **2단계 절차**를 따른다: (1) `contracts/_TEMPLATE.md` 기반 계약 초안 작성 및 사람 승인(PR/Issue) → (2) 구현 및 계약 테스트 작성.
+- 모든 계약서는 기계 판독용 `contract-spec` JSON 블록을 포함해야 하며, `tests/architecture/test_boundaries.py`가 `src/<pkg>/modules/<module>/api.py`·`__init__.py`의 공개 심볼·시그니처·기본값과 실제 대조한다.
+- 계약서는 코드보다 상위의 진실 원천이다. 계약 변경 시 버전(`MAJOR.MINOR.PATCH`)을 올리고 Breaking 여부를 기록하며, 반드시 PR + CI 게이트 및 사람 머지 승인을 거친다.
 - 공용 수치·단위·에러 계층은 `contracts/_shared.md`를 참조하고 개별 계약서에 중복 복사하지 않는다.

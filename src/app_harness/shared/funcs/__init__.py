@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from shared.funcs.numeric import (
+from app_harness.shared.funcs.numeric import (
     compute_mean,
     ensure_finite_float,
     ensure_finite_vector,

@@ -2,8 +2,8 @@ from __future__ import annotations
 
 import pytest
 
-from shared.errors import InvalidInputError
-from shared.funcs.numeric import (
+from app_harness.shared.errors import InvalidInputError
+from app_harness.shared.funcs.numeric import (
     compute_mean,
     ensure_finite_float,
     ensure_finite_vector,
@@ -23,10 +23,19 @@ def test_ensure_positive_int_rejects_invalid_values(bad_value: object) -> None:
         ensure_positive_int(bad_value, field_name="timeout_ms")
 
 
-@pytest.mark.parametrize("bad_float", [float("nan"), float("inf"), float("-inf"), True, "1.0"])
-def test_ensure_finite_float_rejects_non_finite_or_wrong_type(bad_float: object) -> None:
+@pytest.mark.parametrize(
+    "bad_float",
+    [float("nan"), float("inf"), float("-inf"), 10**400, True, "1.0"],
+)
+def test_ensure_finite_float_rejects_non_finite_overflow_or_wrong_type(bad_float: object) -> None:
     with pytest.raises(InvalidInputError):
         ensure_finite_float(bad_float, field_name="score")
+
+
+@pytest.mark.parametrize("bad_vector", [5, None, "123", b"123", ()])
+def test_ensure_finite_vector_rejects_non_sequence_or_empty(bad_vector: object) -> None:
+    with pytest.raises(InvalidInputError):
+        ensure_finite_vector(bad_vector, field_name="values")
 
 
 def test_ensure_finite_vector_normalizes_ints_to_floats() -> None:
