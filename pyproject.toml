@@ -39,7 +39,7 @@ disallow_untyped_defs = true
 [tool.pytest.ini_options]
 pythonpath = ["src", "."]
 testpaths = ["tests"]
-addopts = "-q --strict-markers"
+addopts = "-q --strict-markers --durations=5"
 markers = [
   "unit: fast isolated function-level tests (no external I/O)",
   "contract: single-module contract, fault-injection, and adapter-compliance tests",
