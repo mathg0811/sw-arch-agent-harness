@@ -17,10 +17,15 @@
     "SampleOutput",
     "run_sample"
   ],
+  "dataclasses": {
+    "SampleInput": ["values"],
+    "SampleOutput": ["score", "items"]
+  },
   "functions": {
     "run_sample": {
       "params": ["payload", "adapter", "timeout_ms"],
-      "defaults": {"timeout_ms": "1000"}
+      "defaults": {"timeout_ms": "1000"},
+      "returns": "SampleOutput"
     }
   },
   "errors": [

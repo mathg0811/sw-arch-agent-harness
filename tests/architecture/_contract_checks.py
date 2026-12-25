@@ -1,0 +1,368 @@
+from __future__ import annotations
+
+import ast
+import json
+import re
+from dataclasses import dataclass
+from pathlib import Path
+
+from tests.architecture._checks import SKIP_DIRS, find_package_root
+
+_JSON_BLOCK_RE = re.compile(r"```json\s*(\{.*?\})\s*```", re.DOTALL)
+_SKIP_TAMPER_HOOKS = frozenset(
+    {
+        "pytest_collection_modifyitems",
+        "pytest_runtest_setup",
+        "pytest_ignore_collect",
+    }
+)
+
+
+@dataclass(frozen=True, slots=True)
+class _ApiFunctionInfo:
+    params: list[str]
+    defaults: dict[str, str]
+    returns: str | None
+    has_varargs: bool
+    has_kwargs: bool
+
+
+def _extract_dunder_all(init_file: Path) -> set[str] | None:
+    tree = ast.parse(init_file.read_text(encoding="utf-8"), filename=str(init_file))
+    for node in tree.body:
+        if not isinstance(node, ast.Assign):
+            continue
+        if any(isinstance(t, ast.Name) and t.id == "__all__" for t in node.targets):
+            if isinstance(node.value, (ast.List, ast.Tuple, ast.Set)):
+                return {
+                    elt.value
+                    for elt in node.value.elts
+                    if isinstance(elt, ast.Constant) and isinstance(elt.value, str)
+                }
+    return None
+
+
+def _extract_api_functions(tree: ast.Module) -> dict[str, _ApiFunctionInfo]:
+    funcs: dict[str, _ApiFunctionInfo] = {}
+    for node in tree.body:
+        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        pos_args = [a.arg for a in node.args.posonlyargs] + [a.arg for a in node.args.args]
+        kw_args = [a.arg for a in node.args.kwonlyargs]
+        params = pos_args + kw_args
+        defaults: dict[str, str] = {}
+        offset = len(pos_args) - len(node.args.defaults)
+        for idx, default_node in enumerate(node.args.defaults):
+            defaults[pos_args[offset + idx]] = ast.unparse(default_node)
+        for arg, kw_default in zip(node.args.kwonlyargs, node.args.kw_defaults, strict=True):
+            if kw_default is not None:
+                defaults[arg.arg] = ast.unparse(kw_default)
+        returns = ast.unparse(node.returns) if node.returns is not None else None
+        funcs[node.name] = _ApiFunctionInfo(
+            params=params,
+            defaults=defaults,
+            returns=returns,
+            has_varargs=node.args.vararg is not None,
+            has_kwargs=node.args.kwarg is not None,
+        )
+    return funcs
+
+
+def _extract_dataclass_fields(tree: ast.Module) -> dict[str, list[str]]:
+    classes: dict[str, list[str]] = {}
+    for node in tree.body:
+        if not isinstance(node, ast.ClassDef):
+            continue
+        fields: list[str] = []
+        for stmt in node.body:
+            if isinstance(stmt, ast.AnnAssign) and isinstance(stmt.target, ast.Name):
+                ann = ast.unparse(stmt.annotation)
+                if not ann.startswith("ClassVar"):
+                    fields.append(stmt.target.id)
+        classes[node.name] = fields
+    return classes
+
+
+def _check_public_symbol_reassignment(
+    tree: ast.Module,
+    mod_rel: Path,
+    protected_names: set[str],
+) -> list[str]:
+    seen_defs: set[str] = set()
+    violations: list[str] = []
+    for stmt in tree.body:
+        if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            if stmt.name in protected_names:
+                if stmt.name in seen_defs:
+                    violations.append(
+                        f"{mod_rel}/api.py:{stmt.lineno}: duplicate definition of '{stmt.name}'"
+                    )
+                seen_defs.add(stmt.name)
+        elif isinstance(stmt, ast.Assign):
+            for tgt in stmt.targets:
+                if isinstance(tgt, ast.Name) and tgt.id in protected_names:
+                    violations.append(
+                        f"{mod_rel}/api.py:{stmt.lineno}: reassignment of public symbol '{tgt.id}'"
+                    )
+        elif isinstance(stmt, (ast.AnnAssign, ast.AugAssign)):
+            if isinstance(stmt.target, ast.Name) and stmt.target.id in protected_names:
+                violations.append(
+                    f"{mod_rel}/api.py:{stmt.lineno}: "
+                    f"reassignment of public symbol '{stmt.target.id}'"
+                )
+    return violations
+
+
+def _verify_api_functions(
+    mod_rel: Path,
+    mod_name: str,
+    tree: ast.Module,
+    spec: dict[str, object],
+) -> list[str]:
+    spec_funcs = spec.get("functions")
+    if not isinstance(spec_funcs, dict) or not spec_funcs:
+        return [f"contracts/{mod_name}.md: contract-spec.functions must be non-empty"]
+    actual_funcs = _extract_api_functions(tree)
+    violations: list[str] = []
+    for fn_name, fn_spec in spec_funcs.items():
+        if fn_name not in actual_funcs:
+            violations.append(f"{mod_rel}/api.py: missing contracted function '{fn_name}'")
+            continue
+        if not isinstance(fn_spec, dict):
+            continue
+        info = actual_funcs[fn_name]
+        if info.has_varargs or info.has_kwargs:
+            violations.append(
+                f"{mod_rel}/api.py:{fn_name}: *args/**kwargs forbidden on contracted public API"
+            )
+        if info.params != fn_spec.get("params"):
+            violations.append(
+                f"{mod_rel}/api.py:{fn_name}: params {info.params} "
+                f"!= contract {fn_spec.get('params')}"
+            )
+        if info.defaults != fn_spec.get("defaults", {}):
+            violations.append(
+                f"{mod_rel}/api.py:{fn_name}: defaults {info.defaults} "
+                f"!= contract {fn_spec.get('defaults', {})}"
+            )
+        expected_ret = fn_spec.get("returns")
+        if expected_ret is not None and info.returns != expected_ret:
+            violations.append(
+                f"{mod_rel}/api.py:{fn_name}: return type '{info.returns}' "
+                f"!= contract '{expected_ret}'"
+            )
+    return violations
+
+
+def _verify_api_dataclasses(
+    mod_rel: Path,
+    tree: ast.Module,
+    spec: dict[str, object],
+) -> list[str]:
+    spec_dc = spec.get("dataclasses")
+    if not isinstance(spec_dc, dict):
+        return []
+    actual_dc = _extract_dataclass_fields(tree)
+    violations: list[str] = []
+    for cls_name, expected_fields in spec_dc.items():
+        if cls_name not in actual_dc:
+            violations.append(f"{mod_rel}/api.py: missing contracted dataclass '{cls_name}'")
+        elif actual_dc[cls_name] != expected_fields:
+            violations.append(
+                f"{mod_rel}/api.py:{cls_name}: fields {actual_dc[cls_name]} "
+                f"!= contract {expected_fields}"
+            )
+    return violations
+
+
+def _parse_contract_spec(contract_file: Path) -> dict[str, object] | None:
+    match = _JSON_BLOCK_RE.search(contract_file.read_text(encoding="utf-8"))
+    if not match:
+        return None
+    data = json.loads(match.group(1))
+    return data if isinstance(data, dict) else None
+
+
+def _verify_single_contract(repo_root: Path, pkg_root: Path, contract_file: Path) -> list[str]:
+    mod_name = contract_file.stem
+    spec = _parse_contract_spec(contract_file)
+    if spec is None:
+        return [f"contracts/{contract_file.name}: missing JSON contract-spec block"]
+
+    mod_dir = pkg_root / "modules" / mod_name
+    mod_rel = mod_dir.relative_to(repo_root)
+    init_file = mod_dir / "__init__.py"
+    api_file = mod_dir / "api.py"
+    test_file = repo_root / "tests" / "contracts" / f"test_{mod_name}_contract.py"
+
+    violations: list[str] = []
+    if not api_file.exists():
+        violations.append(f"contracts/{contract_file.name}: missing {mod_rel}/api.py")
+    if not test_file.exists():
+        violations.append(
+            f"contracts/{contract_file.name}: missing {test_file.relative_to(repo_root)}"
+        )
+    if violations:
+        return violations
+
+    expected_exports = spec.get("exports")
+    actual_all = _extract_dunder_all(init_file) if init_file.exists() else None
+    if not isinstance(expected_exports, list) or not expected_exports:
+        violations.append(
+            f"contracts/{contract_file.name}: contract-spec.exports must be non-empty"
+        )
+    elif actual_all != set(expected_exports):
+        violations.append(
+            f"{mod_rel}/__init__.py: __all__ {sorted(actual_all or set())} "
+            f"!= contract exports {sorted(expected_exports)}"
+        )
+
+    api_tree = ast.parse(api_file.read_text(encoding="utf-8"), filename=str(api_file))
+    violations.extend(_verify_api_functions(mod_rel, mod_name, api_tree, spec))
+    violations.extend(_verify_api_dataclasses(mod_rel, api_tree, spec))
+    protected = set(expected_exports) if isinstance(expected_exports, list) else set()
+    violations.extend(_check_public_symbol_reassignment(api_tree, mod_rel, protected))
+
+    test_tree = ast.parse(test_file.read_text(encoding="utf-8"), filename=str(test_file))
+    test_fns = [
+        n.name for n in test_tree.body
+        if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name.startswith("test_")
+    ]
+    if not test_fns:
+        violations.append(f"{test_file.relative_to(repo_root)}: contains 0 test_* functions")
+    return violations
+
+
+def check_contract_spec_alignment(repo_root: Path) -> list[str]:
+    pkg_root = find_package_root(repo_root)
+    if pkg_root is None:
+        return ["cannot determine single package under src/"]
+    contracts_root = repo_root / "contracts"
+    modules_root = pkg_root / "modules"
+    violations: list[str] = []
+    if contracts_root.exists():
+        for cf in sorted(contracts_root.glob("*.md")):
+            if cf.name == "README.md" or cf.name.startswith("_"):
+                continue
+            violations.extend(_verify_single_contract(repo_root, pkg_root, cf))
+    if modules_root.exists():
+        for mod_dir in sorted(modules_root.iterdir()):
+            if not mod_dir.is_dir() or mod_dir.name == "__pycache__":
+                continue
+            if mod_dir.name.startswith("_"):
+                rel = mod_dir.relative_to(repo_root)
+                violations.append(
+                    f"{rel}: underscore module package forbidden (no contract bypass)"
+                )
+            elif not (contracts_root / f"{mod_dir.name}.md").exists():
+                rel = mod_dir.relative_to(repo_root)
+                violations.append(f"{rel}: missing contracts/{mod_dir.name}.md")
+    return violations
+
+
+def _expr_has_marker(expr: ast.AST, marker: str) -> bool:
+    for node in ast.walk(expr):
+        if isinstance(node, ast.Attribute) and node.attr == marker:
+            if isinstance(node.value, ast.Attribute) and node.value.attr == "mark":
+                return True
+    return False
+
+
+def _file_has_pytestmark(tree: ast.Module, marker: str) -> bool:
+    for stmt in tree.body:
+        if isinstance(stmt, ast.Assign):
+            if any(isinstance(t, ast.Name) and t.id == "pytestmark" for t in stmt.targets):
+                if _expr_has_marker(stmt.value, marker):
+                    return True
+        elif isinstance(stmt, ast.AnnAssign) and stmt.value is not None:
+            if isinstance(stmt.target, ast.Name) and stmt.target.id == "pytestmark":
+                if _expr_has_marker(stmt.value, marker):
+                    return True
+    return False
+
+
+def _check_function_markers(tree: ast.Module, rel: Path, marker: str) -> list[str]:
+    if _file_has_pytestmark(tree, marker):
+        return []
+    violations: list[str] = []
+    for stmt in tree.body:
+        if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)) and stmt.name.startswith(
+            "test_"
+        ):
+            if not any(_expr_has_marker(dec, marker) for dec in stmt.decorator_list):
+                violations.append(
+                    f"{rel}:{stmt.lineno}: '{stmt.name}' missing '@pytest.mark.{marker}'"
+                )
+        elif isinstance(stmt, ast.ClassDef) and stmt.name.startswith("Test"):
+            class_marked = any(_expr_has_marker(dec, marker) for dec in stmt.decorator_list)
+            if class_marked:
+                continue
+            for item in stmt.body:
+                if isinstance(
+                    item, (ast.FunctionDef, ast.AsyncFunctionDef)
+                ) and item.name.startswith("test_"):
+                    if not any(_expr_has_marker(dec, marker) for dec in item.decorator_list):
+                        violations.append(
+                            f"{rel}:{item.lineno}: '{stmt.name}.{item.name}' "
+                            f"missing '@pytest.mark.{marker}'"
+                        )
+    return violations
+
+
+def _inspect_test_weakening(tree: ast.Module, rel: Path, allow_skip: bool) -> list[str]:
+    violations: list[str] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
+            if node.func.attr == "raises" and node.args:
+                arg0 = node.args[0]
+                if isinstance(arg0, ast.Name) and arg0.id in {"Exception", "BaseException"}:
+                    violations.append(f"{rel}:{node.lineno}: broad pytest.raises({arg0.id})")
+            if not allow_skip and node.func.attr in {"skip", "importorskip"}:
+                violations.append(f"{rel}:{node.lineno}: unauthorized pytest.{node.func.attr}()")
+        if not allow_skip and isinstance(node, ast.Attribute):
+            if node.attr in {"skip", "skipif", "xfail"}:
+                if isinstance(node.value, ast.Attribute) and node.value.attr == "mark":
+                    violations.append(f"{rel}:{node.lineno}: unauthorized pytest.mark.{node.attr}")
+    return violations
+
+
+def _inspect_conftest_files(repo_root: Path) -> list[str]:
+    violations: list[str] = []
+    for path in sorted(repo_root.rglob("conftest.py")):
+        if any(part in SKIP_DIRS for part in path.parts):
+            continue
+        rel = path.relative_to(repo_root)
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        for stmt in tree.body:
+            if isinstance(stmt, ast.Assign):
+                if any(isinstance(t, ast.Name) and t.id == "pytest_plugins" for t in stmt.targets):
+                    violations.append(f"{rel}:{stmt.lineno}: pytest_plugins is forbidden")
+            elif isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                if stmt.name in _SKIP_TAMPER_HOOKS:
+                    violations.append(
+                        f"{rel}:{stmt.lineno}: hook '{stmt.name}' is forbidden in conftest.py"
+                    )
+    return violations
+
+
+def check_test_integrity(repo_root: Path) -> list[str]:
+    marker_dirs: list[tuple[Path, str, bool]] = [
+        (repo_root / "tests" / "unit", "unit", False),
+        (repo_root / "tests" / "contracts", "contract", False),
+        (repo_root / "tests" / "integration", "integration", False),
+        (repo_root / "tests" / "system" / "sil", "sil", False),
+        (repo_root / "tests" / "system" / "hil", "hil", True),
+    ]
+    violations = _inspect_conftest_files(repo_root)
+    for folder, marker, allow_skip in marker_dirs:
+        if not folder.exists():
+            continue
+        for py_file in sorted(folder.rglob("*.py")):
+            if "__pycache__" in py_file.parts:
+                continue
+            rel = py_file.relative_to(repo_root)
+            tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=str(py_file))
+            violations.extend(_inspect_test_weakening(tree, rel, allow_skip))
+            if py_file.name.startswith("test_"):
+                violations.extend(_check_function_markers(tree, rel, marker))
+    return violations

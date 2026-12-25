@@ -32,26 +32,29 @@ jobs:
       - name: Install locked dev dependencies
         run: uv sync --locked --group dev
 
+      - name: Standalone architecture gates (pytest-independent)
+        run: uv run python -m tests.architecture
+
       - name: Static lint & complexity brakes (ruff)
         run: uv run ruff check src tests
 
       - name: Strict static type check (mypy src & tests)
         run: uv run mypy src tests
 
-      - name: Architecture fitness functions & self-tests
-        run: uv run pytest tests/architecture/
+      - name: Architecture fitness functions & self-tests (no skips allowed)
+        run: uv run python -m tests.architecture.ci_pytest tests/architecture/
 
-      - name: Function-level unit tests
-        run: uv run pytest tests/unit/ -m unit
+      - name: Function-level unit tests (no skips allowed)
+        run: uv run python -m tests.architecture.ci_pytest tests/unit/ -m unit
 
-      - name: Module-level contract & adapter compliance tests
-        run: uv run pytest tests/contracts/ -m contract
+      - name: Module-level contract & adapter compliance tests (no skips allowed)
+        run: uv run python -m tests.architecture.ci_pytest tests/contracts/ -m contract
 
-      - name: Cross-module integration tests
-        run: uv run pytest tests/integration/ -m integration
+      - name: Cross-module integration tests (no skips allowed)
+        run: uv run python -m tests.architecture.ci_pytest tests/integration/ -m integration
 
-      - name: System-level SIL (Software-in-the-Loop) tests
-        run: uv run pytest tests/system/sil/ -m sil
+      - name: System-level SIL (Software-in-the-Loop) tests (no skips allowed)
+        run: uv run python -m tests.architecture.ci_pytest tests/system/sil/ -m sil
 
   system-hil:
     name: System HIL (Hardware-in-the-Loop Bench)
