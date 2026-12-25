@@ -22,6 +22,7 @@
   - [ ] 구현 완료 및 `ruff` / `mypy src tests --strict` / `architecture` 게이트 통과
   - [ ] `unit` / `contracts` / `integration` / `sil` 테스트 통과
   - [ ] Reviewer (`Mode A`) `PASS` 판정
+  - [ ] *(초기 이식·주요 마일스톤 시)* `docs/AGENT_DRY_RUN.md` 기준 Cold-Start 에이전트 행동 검증 (사용자 또는 오케스트레이터 실행)
 - **검증 증적 (완료 시 기록):**
   - **커밋 / 태그:** `(미완료)`
   - **통과 게이트 요약:** `ruff` / `mypy` / `architecture` / `unit` / `contracts` / `integration` / `sil` / (`hil`)

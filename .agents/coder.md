@@ -14,9 +14,11 @@
 3. 공용 함수 수정이 불가피하면 영향 받는 **전체 모듈의 계약·통합 테스트**를 검증 명령어에 포함한다.
 4. 테스트 추가 시 해당 폴더(`tests/<layer>/README.md`)의 템플릿 가이드를 따르고, 테스트 함수/모듈에 `@pytest.mark.<layer>` 마커를 반드시 부착한다.
 
-## 3. 새 모듈 추가 2단계 절차
+## 3. 새 모듈 추가 2단계 절차 & Walking Skeleton
 1. **1단계 (계약 초안 & 승인):** `contracts/_TEMPLATE.md`를 복사해 `contracts/<module>.md` 초안(기계 검증용 `contract-spec` 블록 포함)을 작성하고 사람 승인(PR/Issue)을 받는다.
-2. **2단계 (구현 & 검증):** 승인 후 `src/<pkg>/modules/<module>/{__init__.py, api.py, _ports.py, _funcs/}`와 `tests/contracts/test_<module>_contract.py`를 구현하고 `docs/ARCHITECTURE.md`에 등록한다.
+2. **2단계 (뼈대 선연결 → 구현 & 검증):**
+   - **Walking Skeleton 선연결:** 내부 로직을 짜기 전에 `api.py` 시그니처 스텁, `flow.py` 호출 연결, `tests/integration/` 뼈대를 먼저 작성하고 `uv run mypy src tests`로 모듈 간 입출력·param 정합성을 확인한다.
+   - 이후 `src/<pkg>/modules/<module>/{__init__.py, api.py, _ports.py, _funcs/}`와 `tests/contracts/test_<module>_contract.py`를 구현하고 `docs/ARCHITECTURE.md`에 등록한다.
 
 ## 4. 구현 중 설계 자문 & 금지 경계
 - `AGENTS.md` §3~4의 절대 금지·물리적 상한(300줄, 복잡도, 연번 분할·중복 헬퍼 금지)과 최소 변경 원칙을 준수한다.
@@ -26,6 +28,7 @@
   1. **중복 param 금지:** 새 파라미터·옵션 플래그 추가 전 기존 param과 역할이 겹치지 않는지 확인하고, 겹치면 추가 대신 통합·대체를 제안한다.
   2. **시나리오 과적합 방지:** 특정 케이스를 통과시키려고 하드코딩 예외 분기와 그 분기만을 지키는 전용 테스트를 쌍으로 쌓지 않는다. 일반 불변식으로 풀 수 없는 특수 케이스는 호출측/앱 전처리 책임인지 먼저 보고한다.
   3. **흐름 군살(`b-2`) 경계:** `flow.py`에 중간 보정 단계를 끼워 넣기 전, 앞·뒤 모듈의 결함을 밖에서 땜질하는 것이 아닌지 점검한다.
+- **승인된 계약 변경 시 영향 전파 (Atomic PR):** 개발·디버깅 중 불가피하게 계약을 바꿀 때는 해당 심볼의 모든 호출부(`apps/`, 타 `modules/`, `tests/{contracts,integration,system}/`)를 먼저 검색해 목록화하고, 계약서·구현·호출부·통합 테스트를 **하나의 PR로 함께 갱신**한다.
 
 ## 5. 물리적 상한 처리 · 회로 차단기 · 세션 전환
 - **상한 도달 시:** 1차로 허용 경로 내 의미 있는 책임 분리(`_funcs/` 등)로 해소하고, 단순 분리로 해소되지 않으면 즉시 중단·보고한다.

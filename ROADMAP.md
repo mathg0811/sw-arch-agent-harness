@@ -10,7 +10,8 @@
 | **H1** | 3단 아키텍처 + 평면 계약 + 5계층 테스트 + Reviewer Mode A/B + CI 기준선 구축 | `v0.1.0` | **DONE** | 2026-12-25 | `add227b` (`v0.1.0`) | — |
 | **H1.6** | Red-Team 1차 감사 반영: `src/app_harness/` 네임스페이스, 어댑터 DTO + 구조적 `Protocol`, Allowlist/Import 정규화/계약 AST 대조/테스트 무결성 + ADR-0001 + `protect-main` PR 검증 | `v0.1.1` | **DONE** | 2026-12-25 | `b68e812` | PR #1 |
 | **H1.7** | Red-Team 재감사 반영: pytest 독립 아키텍처 실행기, CI skip 0건 강제, `contract-spec` 확장, 오탐 3건 수정, 단순화·가지치기 및 Top-Down 리팩터링 잠금 + ADR-0002 | `v0.1.2` | **DONE** | 2026-12-25 | `6bbe610` | PR #3 |
-| **H1.8** | H1 마무리 정리: 문서 중복·불일치·옛 경로 정비 + Pre-Mortem 5대 맹점(`.gitattributes`, PR 템플릿, `_shared.md` 의미/스키마 진화 규약, `--durations=5` 속도 예산) 반영 | `v0.1.3` | **IN_PROGRESS** | — | — | PR #4 예정 |
+| **H1.8** | H1 마무리 정리: 문서 중복·불일치·옛 경로 정비 + Pre-Mortem 5대 맹점(`.gitattributes`, PR 템플릿, `_shared.md` 의미/스키마 진화 규약, `--durations=5` 속도 예산) 반영 | `v0.1.3` | **DONE** | 2026-12-25 | `6ecaeb5` | PR #4 |
+| **H1.9** | Walking Skeleton·계약 변경 Atomic PR 전파 규약 및 Cold-Start 에이전트 행동 검증 가이드(`docs/AGENT_DRY_RUN.md`) 추가 | `v0.1.4` | **IN_PROGRESS** | — | — | PR #5 |
 | **H2** | 실행·운영 아키텍처 보강 (단일 Config 스키마 검증, Observability/구조화 로깅, 리소스 수명 패턴) | `v0.2.0` | **PLANNED** | — | — | — |
 | **H3** | AI 추론 모델 파이프라인 계약·어댑터 격리 및 검증 전략 (텐서/버전 스키마, 비결정성, 허용 오차, 모델 해시 고정, 지연·메모리 예산) | `v0.3.0` | **PLANNED** | — | — | — |
 | **H4** | 기존 대형 저장소 점진 이관 패턴 (Baseline Ratchet 허용 목록, `Reviewer Mode B` 복구 실전 가이드) | `v0.4.0` | **PLANNED** | — | — | — |
@@ -26,11 +27,11 @@
 ## H1.7 — 게이트 사각지대 보강 및 오탐 제거 (`v0.1.2`) — DONE
 - **검증 증적 (`6bbe610`, PR #3, 2026-12-25):** `python -m tests.architecture`(11 gates), `ruff`(0 warnings), `mypy src tests`(34 files), `ci_pytest` 총 77 passed (0 skipped) + CI 통과 후 머지 완료
 
-## H1.8 — H1 문서 정합화 및 Pre-Mortem 5종 반영 (`v0.1.3`) — IN_PROGRESS
+## H1.8 — H1 문서 정합화 및 Pre-Mortem 5종 반영 (`v0.1.3`) — DONE
+- **검증 증적 (`6ecaeb5`, PR #4, 2026-12-25):** `python -m tests.architecture`(11 gates), `ruff`(0 warnings), `mypy src tests`(34 files), `ci_pytest` 총 77 passed (0 skipped) + CI 통과 후 머지 완료
+
+## H1.9 — Walking Skeleton·계약 전파 규약 및 행동 검증 가이드 (`v0.1.4`) — IN_PROGRESS
 - **완료 기준 (Exit Criteria):**
-  - [x] `.gitattributes` 추가 (OS 간 LF/CRLF 드리프트 차단)
-  - [x] `.github/pull_request_template.md` 추가 (사람 2분 리뷰 체크포인트 & 동어반복 테스트 방지)
-  - [x] `contracts/_shared.md` 의미 규약(좌표계·시간축·텐서 레이아웃) 및 영속 데이터 `schema_version` 규약 추가 + 옛 경로 수정
-  - [x] `.agents/coder.md`·`.agents/reviewer.md` 필수 조항 100% 보존하며 중복·옛 명령어·옛 경로 정비
-  - [x] `pyproject.toml` `--durations=5` 및 `tests/{unit,contracts}/README.md` 속도·동어반복 기준 반영
-  - [ ] PR #4 CI 통과 및 사람 머지 완료 → H1 최종 졸업 및 사용자 전 문서 검토 후 H2 착수
+  - [x] Walking Skeleton 선연결·계약 변경 Atomic PR 전파 규약(`.agents/coder.md`, `contracts/_shared.md`) 반영
+  - [x] Cold-Start 에이전트 행동 검증 가이드(`docs/AGENT_DRY_RUN.md`) 작성 및 `AGENTS.md`·`STATE/MILESTONES.md`·`.agents/orchestrator.md`·`README.md` 연결
+  - [ ] PR #5 CI 통과 및 사람 머지 완료 → 사용자 전 문서 직접 검토 및 `docs/AGENT_DRY_RUN.md` 행동 검증 후 H2 착수

@@ -8,6 +8,7 @@
 - **길이 / 좌표계:** 미터(`_m`) 또는 정규화/픽셀(`_px`) 명시 필수. 다중 좌표계가 존재하는 도메인은 **기준 프레임(`frame_id`, 예: camera vs world)** 을 계약에 명시한다.
 - **이미지 / 텐서 레이아웃:** 채널 순서(`RGB` vs `BGR`), 축 순서(`HWC` vs `CHW`), 인덱스 기준(`0-based` vs `1-based`) 및 `dtype`을 계약에 명시한다.
 - **NaN / Inf:** 명시적으로 허용하지 않은 모든 부동소수 입력에서 `InvalidInputError` 발생.
+- **모듈 간 공유 경계 DTO:** 두 모듈 이상이 주고받는 핵심 경계 데이터 구조는 양쪽이 따로 정의하지 않고 `src/<pkg>/shared/types.py`에 단일 정의해 param·타입 불일치를 방지한다.
 
 ## 2. 표준 에러 계층 (`src/<pkg>/shared/errors.py`)
 | 에러 타입 | 의미 | 재시도 가능 |
