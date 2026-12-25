@@ -1,0 +1,69 @@
+name: CI Architecture & Contract Gates
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      run_hil:
+        description: "Run Hardware-in-the-Loop (HIL) suite on dedicated bench runner"
+        required: false
+        default: "false"
+        type: boolean
+
+jobs:
+  quality-and-gates:
+    name: Lint, Type, Architecture, Unit, Contract, Integration & SIL
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dev dependencies
+        run: uv sync --group dev
+
+      - name: Static lint & complexity brakes (ruff)
+        run: uv run ruff check src tests
+
+      - name: Strict static type check (mypy)
+        run: uv run mypy src
+
+      - name: Architecture fitness functions (boundaries, cycles, LOC brake)
+        run: uv run pytest tests/architecture/
+
+      - name: Function-level unit tests
+        run: uv run pytest tests/unit/ -m unit
+
+      - name: Module-level contract & adapter compliance tests
+        run: uv run pytest tests/contracts/ -m contract
+
+      - name: Cross-module integration tests
+        run: uv run pytest tests/integration/ -m integration
+
+      - name: System-level SIL (Software-in-the-Loop) tests
+        run: uv run pytest tests/system/sil/ -m sil
+
+  system-hil:
+    name: System HIL (Hardware-in-the-Loop Bench)
+    if: github.event_name == 'workflow_dispatch' && inputs.run_hil == true
+    # 실제 장비 테스트 시 self-hosted 하드웨어 벤치 러너 라벨로 변경한다.
+    runs-on: [self-hosted, hil-bench]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+      - name: Install dev dependencies
+        run: uv sync --group dev
+      - name: Run HIL suite
+        run: uv run pytest tests/system/hil/ -m hil

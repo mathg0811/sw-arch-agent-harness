@@ -1,0 +1,9 @@
+# 계약, 아키텍처 게이트, 에이전트 헌장 및 CI 설정 변경은 반드시 사람의 명시적 승인을 거친다.
+
+/AGENTS.md                  @mathg0811
+/.agents/                   @mathg0811
+/contracts/                 @mathg0811
+/tests/contracts/           @mathg0811
+/tests/architecture/        @mathg0811
+/.github/                   @mathg0811
+/pyproject.toml             @mathg0811

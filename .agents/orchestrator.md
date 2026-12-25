@@ -1,0 +1,32 @@
+# Role: Orchestrator (Optional — Multi-Agent Parallel Execution Only)
+
+단일 에이전트로 순차 작업할 때는 이 문서를 사용하지 않는다.
+**여러 Coder 에이전트를 병렬 실행**할 때만 오케스트레이터가 아래 규칙으로 작업을 분배·통제한다.
+
+## 1. 작업 분할 원칙 (충돌 원천 차단)
+- **모듈 경계 단위 분할:** 서로 다른 Coder에게 **동일한 `src/modules/<m>/` 또는 동일한 `contracts/<m>.md`** 를 동시에 배정하지 않는다.
+- 공용 영역(`src/shared/funcs/`, `pyproject.toml`, `contracts/_shared.md`) 수정이 필요하면 병렬 작업 전에 **선행 단일 슬라이스**로 먼저 머지한다.
+- 각 작업 지시서에는 반드시 **(1) 목표, (2) 허용 경로, (3) 대상 계약서, (4) 필수 통과 게이트**를 명시한다.
+
+## 2. `git worktree` 격리 규칙
+병렬 Coder는 메인 작업 폴더를 공유하지 않고, 반드시 독립 worktree에서 실행한다.
+```powershell
+# 작업 생성 (브랜치 + 격리 폴더)
+git worktree add .worktrees/task-<id> -b feat/task-<id> main
+
+# 작업 완료·머지 후 정리
+git worktree remove .worktrees/task-<id>
+git branch -d feat/task-<id>
+```
+- `.worktrees/`는 `.gitignore`에 등록되어 있어야 한다.
+- 각 Coder는 자신의 worktree 안에서 로컬 게이트(`ruff`, `mypy`, `pytest`)를 통과시킨 뒤에만 리뷰를 요청한다.
+
+## 3. 리뷰 & 통합 순서
+1. Coder 완료 → 오케스트레이터가 최신 `main` 기준으로 rebase하여 충돌 여부를 조기 노출한다.
+2. **Reviewer (Mode A)** 를 격리된 컨텍스트로 호출해 `git diff` + 계약서 기반으로 `PASS` 판정을 받는다.
+3. `PASS` 된 브랜치만 `main`에 통합하고, 통합 직후 전체 게이트(`architecture`, `unit`, `contracts`, `integration`, `sil`)를 재실행한다.
+
+## 4. 회로 차단기 (Circuit Breaker) & 가설 고갈
+- 단일 Coder의 자동 수정 루프는 최대 **3회**, Reviewer 피드백 왕복은 최대 **2회**로 제한한다.
+- 한도에 도달하거나 서로 다른 Coder가 동일 작업에서 반복 실패하면 **가설 고갈(Hypothesis Exhaustion)** 로 간주하고 자동 재시도를 중단한다.
+- 상태를 `BLOCKED`로 표시하고 `.github/ISSUE_TEMPLATE/architecture_drift.md` 형식으로 **Git Issue 초안**을 만들어 사용자에게 보고한다.
