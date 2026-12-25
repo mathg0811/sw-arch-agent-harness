@@ -60,4 +60,4 @@
 1. **Golden 정상 입력:** 대표 입력과 기대 출력(수치 허용 오차 `atol`/`rtol` 명시)
 2. **경계값·비정상 입력:** 빈 입력, 음수/0 타임아웃, 비정상 타입/오버플로, `NaN`/`Inf` -> `InvalidInputError`
 3. **결함 주입 (Fault Injection):** 어댑터 타임아웃 -> `DependencyTimeoutError`, 비계약 어댑터 장애 -> `DependencyFailureError`, 손상된 출력 -> `ContractViolationError` *(어댑터 없는 순수 연산 모듈은 "해당 없음 — 사유" 명시 허용)*
-4. **불변식 & 어댑터 적합성:** 무상태성 검증 + 실제 어댑터 구현체(`src/adapters/`) 교차 검증
+4. **불변식 & 어댑터 적합성:** 무상태성 검증 + 실제 어댑터 구현체(`src/<pkg>/adapters/`) 교차 검증

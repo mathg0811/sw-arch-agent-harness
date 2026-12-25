@@ -4,7 +4,7 @@
 
 ## 실행 환경별 2분류 (SIL vs HIL)
 1. **`tests/system/sil/` (Software-in-the-Loop — `@pytest.mark.sil`)**
-   - 가상/시뮬레이션 환경에서 빌드된 앱 진입점(`src/apps/<app>/main.py`)을 실행한다.
+   - 가상/시뮬레이션 환경에서 빌드된 앱 진입점(`src/<pkg>/apps/<app>/main.py`)을 실행한다.
    - **PR/CI 파이프라인에 포함**되어 자동 실행된다.
    - 필수 요소: 결정론적 시나리오 명세(입력 데이터/시드), 기대 KPI + 허용 오차, 실행 시간 예산(latency budget).
 2. **`tests/system/hil/` (Hardware-in-the-Loop — `@pytest.mark.hil`)**

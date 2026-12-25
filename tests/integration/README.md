@@ -1,6 +1,6 @@
 # Integration Tests Guide (`tests/integration/`)
 
-두 개 이상의 실제 모듈 간 **데이터 플로우**, 또는 **모듈 + 실제 어댑터 조립(`src/apps/<app>/flow.py`)** 경계를 검증한다.
+두 개 이상의 실제 모듈 간 **데이터 플로우**, 또는 **모듈 + 실제 어댑터 조립(`src/<pkg>/apps/<app>/flow.py`)** 경계를 검증한다.
 
 ## Coder Agent 필수 작성 요소
 1. 모든 테스트에 `@pytest.mark.integration` 마커를 부착한다.
