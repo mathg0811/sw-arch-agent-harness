@@ -31,3 +31,7 @@ git branch -d feat/task-<id>
 - 단일 Coder의 자동 수정 루프는 최대 **3회**, Reviewer 피드백 왕복은 최대 **2회**로 제한한다.
 - 한도에 도달하거나 서로 다른 Coder가 동일 작업에서 반복 실패하면 **가설 고갈(Hypothesis Exhaustion)** 로 간주하고 자동 재시도를 중단한다.
 - 상태를 `BLOCKED`로 표시하고 `.github/ISSUE_TEMPLATE/architecture_drift.md` 형식으로 **Git Issue 초안**을 만들어 사용자에게 보고한다.
+
+## 5. 하네스 행동 검증 (Cold-Start Dry-Run)
+- 초기 이식 직후 또는 주요 마일스톤 마감 시, 오케스트레이터는 격리된 임시 worktree에서 **사전 맥락 없는 새 에이전트**로 `docs/AGENT_DRY_RUN.md`의 시나리오(S1~S3)를 실행해 절차 준수·회로 차단기·핸드오프 동작을 검증하고 결과를 마일스톤 문서에 보고할 수 있다.
+

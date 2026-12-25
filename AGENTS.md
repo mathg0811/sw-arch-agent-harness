@@ -7,6 +7,7 @@
 - 리뷰·전수 감사·복구: `.agents/reviewer.md` (Mode A / Mode B)
 - 병렬 멀티에이전트: `.agents/orchestrator.md` (단일 순차 작업 시 미사용)
 - 구조·테스트 기준: `docs/ARCHITECTURE.md`, `tests/<layer>/README.md`, `STATE/MILESTONES.md`
+- 에이전트 행동 검증(Dry-Run): `docs/AGENT_DRY_RUN.md` (사용자 또는 오케스트레이터 실행)
 
 ## 1. 3단 계층 원칙 (단일 패키지 `src/<pkg>/` + 평면 1단계 계약)
 `src/` 아래에는 단일 프로젝트 패키지 폴더(`src/<pkg>/`, 현재 `src/app_harness/`)만 두며 그 하위는 아래 4계층만 허용한다.

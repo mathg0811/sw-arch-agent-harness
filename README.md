@@ -49,4 +49,4 @@ uv run python -m tests.architecture.ci_pytest tests/system/sil/ -m sil
 3. `contracts/_TEMPLATE.md`를 복사해 첫 실모듈 계약서 작성 (`sample_*` 참조 파일은 필요 시 제거)
 4. `docs/ARCHITECTURE.md` 모듈 매트릭스 및 `STATE/HANDOFF.md` 초기화
 5. GitHub에서 `main` 브랜치 보호 Ruleset을 활성화해 **에이전트의 머지 권한 분리(직접 푸시·직접 머지 차단, PR·CI 필수)** 를 사용자에게 요청
-6. 위 검증 명령 전체 PASS 확인 후 PR 생성·사람 머지
+6. 위 검증 명령 전체 PASS 확인 후 PR 생성·사람 머지 (권장: 초기 이식 직후 `docs/AGENT_DRY_RUN.md`로 Cold-Start 에이전트 행동 검증 1회 수행)
