@@ -25,3 +25,7 @@ Python `ast` 정적 파싱으로 자동 감시하는 **아키텍처 적합성 �
 - 속이 빈 형식적 assertion 테스트
 - 좁은 예외 타입(`except ValueError:`) 내부의 `hold-last` 우회
 - 함수 이름을 바꾸고 구현을 살짝 변형한 코드 복제
+
+## Coder Agent 지침
+- 실패 시 에러 메시지의 `Remediation:` 안내를 먼저 따른다.
+- 이 테스트를 완화하거나 우회하지 않는다. 예외가 정말 필요하면 `.github/ISSUE_TEMPLATE/architecture_drift.md`로 Git Issue를 등록해 승인을 받는다.

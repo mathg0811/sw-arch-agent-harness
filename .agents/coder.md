@@ -39,7 +39,7 @@
 - **세션 전환(신호 기반):** 작업이 정상 진행 중이면 같은 세션을 유지한다. 모듈 경계가 완전히 바뀔 때, 회로 차단기 발동 / Reviewer `BLOCK` 시, 또는 앞선 규칙 참조가 흔들릴 때만 `STATE/HANDOFF.md`를 갱신하고 새 세션으로 전환한다.
 
 ## 6. 완료의 정의 (Done — `.github/workflows/ci.yml`과 동일)
-아래 로컬 게이트가 모두 exit code 0으로 통과하고, PR 작성 시 `.github/pull_request_template.md` 체크리스트를 채운다. 머지 가능 여부는 `uv run python -m tests.architecture.check_merge_policy --base origin/main`으로 기계 판정하며, `HUMAN_MERGE_REQUIRED`이면 반드시 사람 머지 승인을 요청하고 `AUTO_MERGE_ELIGIBLE` + CI 전 계층 PASS + `Reviewer Mode A` `PASS`일 때만 에이전트 머지를 허용한다(`ADR-0003`).
+아래 로컬 게이트가 모두 exit code 0으로 통과하고, PR 작성 시 `.github/pull_request_template.md` 체크리스트를 채운다. 문서를 수정한 경우 `check_merge_policy` 출력의 `removed-doc-heading` 목록을 직접 확인해 의도치 않은 섹션 삭제가 없는지 검증한다. 머지 가능 여부는 `uv run python -m tests.architecture.check_merge_policy --base origin/main`으로 기계 판정하며, `HUMAN_MERGE_REQUIRED`이면 반드시 사람 머지 승인을 요청하고 `AUTO_MERGE_ELIGIBLE` + CI 전 계층 PASS + `Reviewer Mode A` `PASS`일 때만 에이전트 머지를 허용한다(`ADR-0003`).
 1. `uv run python -m tests.architecture`
 2. `uv run python -m tests.architecture.check_merge_policy --base origin/main`
 3. `uv run ruff check src tests`
