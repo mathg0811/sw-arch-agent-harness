@@ -51,7 +51,14 @@
 9. `uv run python -m tests.architecture.ci_pytest tests/system/sil/ -m sil`
 10. `STATE/HANDOFF.md` 갱신 (마일스톤 완료 기준 달성 시 `STATE/MILESTONES.md` 검증 증적도 갱신)
 
-## 7. 반환 포맷 (완료 또는 중단 시)
+## 7. PR 제출 후 CI 확인 & 자가 수선 루프
+- PR 생성 후 원격 GitHub Actions CI 결과를 확인한다(`gh pr checks --watch`).
+- **CI 실패 시 원인 2분류:**
+  1. **허용 경로 내 구현·환경 오류**(린트, 타입, Linux/Python 버전 차이 등): 실패 로그를 확인해 수정·재푸시한다(동일·유사 실패 **최대 3회** 한도).
+  2. **계약·게이트·보호 경로 수정이 필요한 실패:** 재시도하지 않고 **즉시 중단·보고**한다.
+- **CI 통과 시:** `check_merge_policy`가 `AUTO_MERGE_ELIGIBLE`이고 `Reviewer Mode A`가 `PASS`이면 머지할 수 있고, `HUMAN_MERGE_REQUIRED`(보호 경로 또는 `removed-doc-heading`)이면 사람 검토·머지를 요청한다.
+
+## 8. 반환 포맷 (완료 또는 중단 시)
 - **변경 파일:** (경로 — 1줄 요약)
 - **계약 변동:** 없음 / 있음
 - **검증 결과:** (명령어 — PASS / FAIL, 실패 시 핵심 로그 원문)
