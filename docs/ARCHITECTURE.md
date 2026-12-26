@@ -46,3 +46,4 @@ apps/sample_app/main.py  [앱 시작 시 어댑터 1회 조립(build_default_ada
   - `docs/adr/0000-template.md`
   - `docs/adr/0001-package-namespace-and-port-isolation.md`
   - `docs/adr/0002-architecture-gate-scope-and-false-positive-boundaries.md`
+  - `docs/adr/0003-tiered-merge-policy-and-h1-closure.md`

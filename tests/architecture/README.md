@@ -14,7 +14,7 @@ Python `ast` 정적 파싱으로 자동 감시하는 **아키텍처 적합성 �
 3. **순수 계층 환경변수·외부 I/O·동적 실행 차단:** `modules`/`shared` 내 `os.environ`/`os.getenv`(`import os as _o` 별칭 포함), `importlib`/`__import__`/`os.system`/`os.popen`, 외부 I/O 라이브러리 및 내장 `open()`·`io.open()`·`Path(...).open()` 차단 (`valve.open()` 같은 정상 도메인 메서드는 허용)
 4. **예외 삼킴 및 `# noqa` 무력화 차단:** 다중 문장 broad `except` 무재발생, `contextlib.suppress`, `# noqa` 및 파일 단위 `# ruff: noqa` 차단
 5. **기계적 계약 대조:** `contracts/<m>.md`의 `contract-spec` JSON 블록과 `modules/<m>/api.py`의 함수 파라미터·기본값·반환형·`*args`/`**kwargs` 금지·공개 심볼 재할당 금지·dataclass 필드 목록·`__init__.py` `__all__` 및 계약 테스트 존재(1개 이상 `test_*`) 자동 대조
-6. **테스트 무결성 게이트:** 테스트 **함수 단위** 계층 마커(`@pytest.mark.*` / `pytestmark`), `pytest.raises(Exception)` 광역화, HIL 외 `skip`/`skipif`/`importorskip`/`xfail` 차단, `conftest.py`의 `pytest_plugins` 및 skip/xfail 주입 훅 차단
+6. **테스트 무결성 게이트:** 테스트 **함수 단위** 계층 마커(`@pytest.mark.*` / `pytestmark`), `pytest.raises(Exception)` 광역화, HIL 외 `skip`/`skipif`/`importorskip`/`xfail` 차단, `conftest.py`의 `pytest_plugins` 차단 및 훅 Allowlist(`pytest_addoption`, `pytest_configure`만 허용) 강제
 7. **비대화·연번 분할·중복 브레이크:** 단일 파일 300줄 초과, `part_0` 계열 또는 동일 폴더 연속 번호 분할 파일 차단(`sha_256.py` 허용), `shared/funcs/` 동명 복제 및 모듈 `_funcs/` 간 **동일 이름 + 동일 정규화 AST 본문** 중복 차단, UTF-8 BOM 차단
 8. **자가 회귀 테스트 (`test_gate_self_checks.py`):** 우회 공격 차단 + 정상 코드 오탐 방지 케이스를 임시 저장소에서 검증
 

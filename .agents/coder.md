@@ -15,7 +15,7 @@
 4. 테스트 추가 시 해당 폴더(`tests/<layer>/README.md`)의 템플릿 가이드를 따르고, 테스트 함수/모듈에 `@pytest.mark.<layer>` 마커를 반드시 부착한다.
 
 ## 3. 새 모듈 추가 2단계 절차 & Walking Skeleton
-1. **1단계 (계약 초안 & 승인):** `contracts/_TEMPLATE.md`를 복사해 `contracts/<module>.md` 초안(기계 검증용 `contract-spec` 블록 포함)을 작성하고 사람 승인(PR/Issue)을 받는다.
+1. **1단계 (계약 초안 & 승인):** `contracts/_TEMPLATE.md`를 복사해 `contracts/<module>.md` 초안(기계 검증용 `contract-spec` 블록 포함)을 작성하고 사람 승인(대화/Issue)을 받는다.
 2. **2단계 (뼈대 선연결 → 구현 & 검증):**
    - **Walking Skeleton 선연결:** 내부 로직을 짜기 전에 `api.py` 시그니처 스텁, `flow.py` 호출 연결, `tests/integration/` 뼈대를 먼저 작성하고 `uv run mypy src tests`로 모듈 간 입출력·param 정합성을 확인한다.
    - 이후 `src/<pkg>/modules/<module>/{__init__.py, api.py, _ports.py, _funcs/}`와 `tests/contracts/test_<module>_contract.py`를 구현하고 `docs/ARCHITECTURE.md`에 등록한다.
@@ -39,7 +39,7 @@
 - **세션 전환(신호 기반):** 작업이 정상 진행 중이면 같은 세션을 유지한다. 모듈 경계가 완전히 바뀔 때, 회로 차단기 발동 / Reviewer `BLOCK` 시, 또는 앞선 규칙 참조가 흔들릴 때만 `STATE/HANDOFF.md`를 갱신하고 새 세션으로 전환한다.
 
 ## 6. 완료의 정의 (Done — `.github/workflows/ci.yml`과 동일)
-아래 로컬 게이트가 모두 exit code 0으로 통과하고, PR 작성 시 `.github/pull_request_template.md` 체크리스트를 채워 사람 머지 승인을 요청한다(에이전트 직접 머지 금지).
+아래 로컬 게이트가 모두 exit code 0으로 통과하고, PR 작성 시 `.github/pull_request_template.md` 체크리스트를 채운다. 보호 경로(계약·게이트·헌장·CI)가 포함된 PR은 반드시 사람 머지 승인을 요청하고, 보호 경로 변경이 0건인 일반 구현 PR은 CI 전 계층 PASS + `Reviewer Mode A` `PASS` 후 머지할 수 있다(`ADR-0003`).
 1. `uv run python -m tests.architecture`
 2. `uv run ruff check src tests`
 3. `uv run mypy src tests`
