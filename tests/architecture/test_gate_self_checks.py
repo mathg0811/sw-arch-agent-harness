@@ -21,7 +21,10 @@ from tests.architecture._contract_checks import (
     check_test_integrity,
 )
 from tests.architecture._registry import REPO_ROOT
-from tests.architecture.check_merge_policy import classify_changed_paths
+from tests.architecture.check_merge_policy import (
+    classify_changed_paths,
+    find_removed_doc_headings,
+)
 from tests.architecture.ci_pytest import run_pytest_no_skip
 
 PKG = "demo_pkg"
@@ -422,3 +425,20 @@ def test_issue7_merge_policy_classifies_protected_and_normal_paths() -> None:
         "docs/adr/0003-tiered-merge-policy-and-h1-closure.md",
         "tests/conftest.py",
     ]
+
+
+def test_catches_silent_markdown_heading_deletion_and_requires_human_merge() -> None:
+    diff_text = (
+        "diff --git a/ROADMAP.md b/ROADMAP.md\n"
+        "--- a/ROADMAP.md\n"
+        "+++ b/ROADMAP.md\n"
+        "@@ -20,3 +20,1 @@\n"
+        "-## H2 — Runtime\n"
+        "-## H3 — AI Inference\n"
+        "+## H3 — AI Inference\n"
+    )
+    removed = find_removed_doc_headings(diff_text)
+    assert removed == [("ROADMAP.md", "## H2 — Runtime")]
+    verdict, protected = classify_changed_paths(["ROADMAP.md"], removed_doc_headings=removed)
+    assert verdict == "HUMAN_MERGE_REQUIRED"
+    assert protected == []
