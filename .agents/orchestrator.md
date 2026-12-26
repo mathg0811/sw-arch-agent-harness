@@ -22,10 +22,10 @@ git branch -d feat/task-<id>
 - `.worktrees/`는 `.gitignore`에 등록되어 있어야 한다.
 - 각 Coder는 자신의 worktree 안에서 로컬 게이트(`ruff`, `mypy src tests`, `pytest`)를 통과시킨 뒤에만 리뷰를 요청한다.
 
-## 3. 리뷰 & 통합 순서 (사람 승인 필수)
+## 3. 리뷰 & 통합 순서 (2단 머지 정책 — `ADR-0003`)
 1. Coder 완료 → 오케스트레이터가 최신 `main` 기준으로 rebase하여 충돌 여부를 조기 노출한다.
 2. **Reviewer (Mode A)** 를 격리된 컨텍스트로 호출해 `git diff` + 계약서 기반으로 `PASS` 판정을 받는다.
-3. AI Reviewer `PASS`만으로 `main`에 직접 푸시/머지하지 않는다. **반드시 PR을 생성해 GitHub Actions CI 통과 및 사람 머지 승인(Branch Protection Ruleset)을 거쳐 `main`에 통합**한다.
+3. 반드시 PR을 생성해 GitHub Actions CI 전 계층 통과를 확인한다. **보호 경로(계약·게이트·헌장·CI)가 1줄이라도 포함된 PR은 반드시 사람 머지 승인**을 받고, 보호 경로 변경이 0건인 일반 구현 PR만 CI + Reviewer `PASS` 후 통합할 수 있다.
 
 ## 4. 회로 차단기 (Circuit Breaker) & 가설 고갈
 - 단일 Coder의 자동 수정 루프는 최대 **3회**, Reviewer 피드백 왕복은 최대 **2회**로 제한한다.

@@ -9,13 +9,7 @@ from pathlib import Path
 from tests.architecture._checks import SKIP_DIRS, find_package_root
 
 _JSON_BLOCK_RE = re.compile(r"```json\s*(\{.*?\})\s*```", re.DOTALL)
-_SKIP_TAMPER_HOOKS = frozenset(
-    {
-        "pytest_collection_modifyitems",
-        "pytest_runtest_setup",
-        "pytest_ignore_collect",
-    }
-)
+_ALLOWED_CONFTEST_HOOKS = frozenset({"pytest_addoption", "pytest_configure"})
 
 
 @dataclass(frozen=True, slots=True)
@@ -158,15 +152,24 @@ def _verify_api_dataclasses(
     mod_rel: Path,
     tree: ast.Module,
     spec: dict[str, object],
+    shared_types_file: Path,
 ) -> list[str]:
     spec_dc = spec.get("dataclasses")
     if not isinstance(spec_dc, dict):
         return []
     actual_dc = _extract_dataclass_fields(tree)
+    if shared_types_file.exists():
+        shared_tree = ast.parse(
+            shared_types_file.read_text(encoding="utf-8"), filename=str(shared_types_file)
+        )
+        for cls_name, fields in _extract_dataclass_fields(shared_tree).items():
+            actual_dc.setdefault(cls_name, fields)
     violations: list[str] = []
     for cls_name, expected_fields in spec_dc.items():
         if cls_name not in actual_dc:
-            violations.append(f"{mod_rel}/api.py: missing contracted dataclass '{cls_name}'")
+            violations.append(
+                f"{mod_rel}/api.py (and shared/types.py): missing contracted dataclass '{cls_name}'"
+            )
         elif actual_dc[cls_name] != expected_fields:
             violations.append(
                 f"{mod_rel}/api.py:{cls_name}: fields {actual_dc[cls_name]} "
@@ -218,8 +221,9 @@ def _verify_single_contract(repo_root: Path, pkg_root: Path, contract_file: Path
         )
 
     api_tree = ast.parse(api_file.read_text(encoding="utf-8"), filename=str(api_file))
+    shared_types_file = pkg_root / "shared" / "types.py"
     violations.extend(_verify_api_functions(mod_rel, mod_name, api_tree, spec))
-    violations.extend(_verify_api_dataclasses(mod_rel, api_tree, spec))
+    violations.extend(_verify_api_dataclasses(mod_rel, api_tree, spec, shared_types_file))
     protected = set(expected_exports) if isinstance(expected_exports, list) else set()
     violations.extend(_check_public_symbol_reassignment(api_tree, mod_rel, protected))
 
@@ -338,9 +342,11 @@ def _inspect_conftest_files(repo_root: Path) -> list[str]:
                 if any(isinstance(t, ast.Name) and t.id == "pytest_plugins" for t in stmt.targets):
                     violations.append(f"{rel}:{stmt.lineno}: pytest_plugins is forbidden")
             elif isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                if stmt.name in _SKIP_TAMPER_HOOKS:
+                if stmt.name.startswith("pytest_") and stmt.name not in _ALLOWED_CONFTEST_HOOKS:
+                    allowed = sorted(_ALLOWED_CONFTEST_HOOKS)
                     violations.append(
-                        f"{rel}:{stmt.lineno}: hook '{stmt.name}' is forbidden in conftest.py"
+                        f"{rel}:{stmt.lineno}: hook '{stmt.name}' is not in allowed "
+                        f"conftest hooks {allowed}"
                     )
     return violations
 

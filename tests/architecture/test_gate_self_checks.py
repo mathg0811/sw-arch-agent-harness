@@ -82,6 +82,48 @@ def test_a1_allows_legitimate_conftest_fixture_and_addoption(tmp_path: Path) -> 
     assert check_test_integrity(tmp_path) == []
 
 
+def test_a1_catches_conftest_pytest_pyfunc_call_override(tmp_path: Path) -> None:
+    _write(
+        tmp_path / "tests" / "conftest.py",
+        "def pytest_pyfunc_call(pyfuncitem):\n    return True\n",
+    )
+    issues = check_test_integrity(tmp_path)
+    assert any("pytest_pyfunc_call" in msg for msg in issues)
+
+
+def test_a2_validates_shared_dataclass_in_shared_types(tmp_path: Path) -> None:
+    pkg_root = _init_pkg(tmp_path)
+    spec = {
+        "module": "m1",
+        "version": "1.0.0",
+        "exports": ["run_m1"],
+        "dataclasses": {"SharedFrame": ["width_px", "height_px"]},
+        "functions": {"run_m1": {"params": ["frame"], "defaults": {}, "returns": "SharedFrame"}},
+        "errors": ["InvalidInputError"],
+    }
+    _write(tmp_path / "contracts" / "m1.md", f"# m1\n```json\n{json.dumps(spec)}\n```\n")
+    _write(
+        pkg_root / "shared" / "types.py",
+        (
+            "from dataclasses import dataclass\n"
+            "@dataclass(frozen=True)\n"
+            "class SharedFrame:\n"
+            "    width_px: int\n"
+            "    height_px: int\n"
+        ),
+    )
+    _write(pkg_root / "modules" / "m1" / "__init__.py", "__all__ = ['run_m1']\n")
+    _write(
+        pkg_root / "modules" / "m1" / "api.py",
+        "def run_m1(frame) -> SharedFrame:\n    return frame\n",
+    )
+    _write(
+        tmp_path / "tests" / "contracts" / "test_m1_contract.py",
+        "import pytest\npytestmark = pytest.mark.contract\ndef test_ok(): pass\n",
+    )
+    assert check_contract_spec_alignment(tmp_path) == []
+
+
 def test_a1_catches_skipif_and_importorskip(tmp_path: Path) -> None:
     _write(
         tmp_path / "tests" / "unit" / "test_sneaky.py",

@@ -1,12 +1,12 @@
 # HANDOFF
 
-- **최종 갱신:** 2026-12-25
-- **현재 슬라이스:** H1.9 (`feat/h1-9-dryrun-and-skeleton`) — Walking Skeleton·계약 변경 전파 규약 및 `docs/AGENT_DRY_RUN.md` 가이드 추가 완료
+- **최종 갱신:** 2026-12-26
+- **현재 상태:** H1 기준선(`v0.1.5`, `ADR-0001`~`0003`) 완성 — 이론상 재감사 종료
 
 ## 1. 다음 작업 (Scope Lock)
-- **목표:** PR #5 머지 → 사용자가 전체 문서 직접 검토 및 `docs/AGENT_DRY_RUN.md` 기준 Cold-Start 행동 검증 → H2(실행·운영 아키텍처) / H3(AI 추론 파이프라인) 착수
-- **허용 경로:** 검토 피드백에 따라 결정
-- **금지 경로:** 승인 없는 `contracts/*` 변경, 에이전트의 PR 직접 머지
+- **목표:** 사용자가 전체 문서 검토 후 ① 실제 프로젝트 이식/Dry-Run 실전 검증 또는 ② H2(실행·운영 아키텍처) / H3(AI 추론 파이프라인) 착수
+- **허용 경로:** 다음 마일스톤 합의 후 결정
+- **금지 경로:** 보호 경로(`contracts/**`, `tests/contracts/**`, `tests/architecture/**`, `AGENTS.md`, `.agents/**`, `.github/**`, `pyproject.toml`)의 승인 없는 변경 및 에이전트 직접 머지
 
 ## 2. 보류 드리프트 / 참고 (`DEFER`)
 | 위치 | 징후 / 안건 | Git Issue |
