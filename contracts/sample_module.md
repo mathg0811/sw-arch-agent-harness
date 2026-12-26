@@ -24,6 +24,11 @@
   "functions": {
     "run_sample": {
       "params": ["payload", "adapter", "timeout_ms"],
+      "param_types": {
+        "payload": "SampleInput",
+        "adapter": "AdapterProtocol",
+        "timeout_ms": "Milliseconds"
+      },
       "defaults": {"timeout_ms": "1000"},
       "returns": "SampleOutput"
     }

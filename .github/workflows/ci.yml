@@ -20,6 +20,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Install uv
         uses: astral-sh/setup-uv@v5
@@ -34,6 +36,10 @@ jobs:
 
       - name: Standalone architecture gates (pytest-independent)
         run: uv run python -m tests.architecture
+
+      - name: Merge policy classification (PR protected-path guard)
+        if: github.event_name == 'pull_request'
+        run: uv run python -m tests.architecture.check_merge_policy --base "origin/${{ github.base_ref }}"
 
       - name: Static lint & complexity brakes (ruff)
         run: uv run ruff check src tests
@@ -65,6 +71,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - name: Install uv
         uses: astral-sh/setup-uv@v5
       - name: Install locked dev dependencies

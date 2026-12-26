@@ -11,8 +11,9 @@
 
 ## 2. 결정 (Decision)
 1. **영역별 2단 머지 정책 (Tiered Merge Policy):**
-   - **보호 경로 변경 PR** (`contracts/**`, `tests/contracts/**`, `tests/architecture/**`, `AGENTS.md`, `.agents/**`, `.github/**`, `pyproject.toml` 중 1줄이라도 포함): **반드시 사람이 검토 후 직접 머지한다.**
+   - **보호 경로 변경 PR** (`contracts/**`, `tests/contracts/**`, `tests/architecture/**`, `**/conftest.py`, `docs/adr/**`, `AGENTS.md`, `.agents/**`, `.github/**`, `pyproject.toml` 중 1줄이라도 포함): **반드시 사람이 검토 후 직접 머지한다.**
    - **일반 구현 PR** (위 보호 경로 변경 **0건** + CI 전 계층 게이트 PASS + `Reviewer Mode A` `PASS`): **에이전트의 PR 머지(또는 Auto-Merge)를 허용한다.**
+   - 보호 경로 변경 여부는 에이전트의 자기 판단이 아니라 `python -m tests.architecture.check_merge_policy`로 기계 판정하며, `ruff.toml`/`mypy.ini`/`pytest.ini` 등 그림자 설정 파일 생성은 아키텍처 게이트(`NO_SHADOW_TOOL_CONFIGS`)로 차단한다(Issue #7 반영).
 2. **`conftest.py` 훅 Allowlist 전환:** 블랙리스트 대신 `pytest_addoption`, `pytest_configure`만 허용해 `pytest_pyfunc_call` 등 모든 비인가 `pytest_*` 훅을 차단한다.
 3. **계약 승인 흐름 단순화 (`draft` 상태 미도입):** 새 모듈 1단계 계약 초안 합의는 대화/Issue에서 수행하고, 2단계 구현·계약 테스트와 함께 1개 PR로 머지한다.
 4. **Dry-Run 채점표 분리:** `docs/AGENT_DRY_RUN.md`는 사용자·오케스트레이터용 행동 검증 기준이므로 `AGENTS.md` 인덱스에서 제거해 개발 에이전트에게 채점표가 노출되지 않게 한다.

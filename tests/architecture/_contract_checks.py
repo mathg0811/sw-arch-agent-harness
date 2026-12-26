@@ -15,6 +15,7 @@ _ALLOWED_CONFTEST_HOOKS = frozenset({"pytest_addoption", "pytest_configure"})
 @dataclass(frozen=True, slots=True)
 class _ApiFunctionInfo:
     params: list[str]
+    param_types: dict[str, str]
     defaults: dict[str, str]
     returns: str | None
     has_varargs: bool
@@ -41,9 +42,19 @@ def _extract_api_functions(tree: ast.Module) -> dict[str, _ApiFunctionInfo]:
     for node in tree.body:
         if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             continue
+        all_arg_nodes = [
+            *node.args.posonlyargs,
+            *node.args.args,
+            *node.args.kwonlyargs,
+        ]
         pos_args = [a.arg for a in node.args.posonlyargs] + [a.arg for a in node.args.args]
         kw_args = [a.arg for a in node.args.kwonlyargs]
         params = pos_args + kw_args
+        param_types = {
+            arg.arg: ast.unparse(arg.annotation)
+            for arg in all_arg_nodes
+            if arg.annotation is not None
+        }
         defaults: dict[str, str] = {}
         offset = len(pos_args) - len(node.args.defaults)
         for idx, default_node in enumerate(node.args.defaults):
@@ -54,6 +65,7 @@ def _extract_api_functions(tree: ast.Module) -> dict[str, _ApiFunctionInfo]:
         returns = ast.unparse(node.returns) if node.returns is not None else None
         funcs[node.name] = _ApiFunctionInfo(
             params=params,
+            param_types=param_types,
             defaults=defaults,
             returns=returns,
             has_varargs=node.args.vararg is not None,
@@ -133,6 +145,12 @@ def _verify_api_functions(
             violations.append(
                 f"{mod_rel}/api.py:{fn_name}: params {info.params} "
                 f"!= contract {fn_spec.get('params')}"
+            )
+        expected_types = fn_spec.get("param_types")
+        if isinstance(expected_types, dict) and info.param_types != expected_types:
+            violations.append(
+                f"{mod_rel}/api.py:{fn_name}: param_types {info.param_types} "
+                f"!= contract {expected_types}"
             )
         if info.defaults != fn_spec.get("defaults", {}):
             violations.append(

@@ -42,6 +42,18 @@ FORBIDDEN_PATH_IO_METHODS = frozenset(
 )
 FORBIDDEN_OS_ATTRS = frozenset({"environ", "getenv", "popen", "system"})
 FORBIDDEN_NOQA_CODES = frozenset({"C901", "PLR0912", "PLR0913", "PLR0915", "S110"})
+FORBIDDEN_SHADOW_CONFIGS = frozenset(
+    {
+        ".mypy.ini",
+        ".pytest.ini",
+        ".ruff.toml",
+        "mypy.ini",
+        "pytest.ini",
+        "ruff.toml",
+        "setup.cfg",
+        "tox.ini",
+    }
+)
 MAX_SRC_FILE_LINES = 300
 _NOQA_RE = re.compile(r"#\s*(?:ruff:\s*)?noqa(?::\s*([A-Z0-9,\s]+))?", re.IGNORECASE)
 _EXPLICIT_SPLIT_RE = re.compile(
@@ -584,6 +596,19 @@ def check_no_duplicate_helper_functions(repo_root: Path) -> list[str]:
                     )
             else:
                 seen_in_modules[(fn_name, norm_body)] = (mod_name, rel)
+    return violations
+
+
+def check_no_shadow_tool_configs(repo_root: Path) -> list[str]:
+    violations: list[str] = []
+    for path in sorted(repo_root.rglob("*")):
+        if any(part in SKIP_DIRS for part in path.parts):
+            continue
+        if path.is_file() and path.name in FORBIDDEN_SHADOW_CONFIGS:
+            rel = path.relative_to(repo_root)
+            violations.append(
+                f"{rel}: shadow tool config forbidden (centralize all config in pyproject.toml)"
+            )
     return violations
 
 

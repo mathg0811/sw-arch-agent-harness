@@ -41,6 +41,7 @@ uv run python -m tests.architecture.ci_pytest tests/system/sil/ -m sil
 ## 상태·마일스톤 관리
 - `ROADMAP.md` — **이 하네스 저장소 자체**의 `H1~H4` 개발 로드맵 (새 프로젝트 복제 시 삭제)
 - `STATE/MILESTONES.md` — **새 프로젝트용** `M1~M3` 중·장기 마일스톤 및 검증 증적표 템플릿
+- `STATE/_REFACTORING_MILESTONES_TEMPLATE.md` + `docs/LEGACY_MIGRATION.md` — **기존 프로젝트 리팩터링용** 마일스톤 템플릿 및 운영 지식 보존 가이드
 - `STATE/HANDOFF.md` — 단기 세션 핸드오프, Scope Lock, `DEFER` 부채 백로그
 
 ## 새 프로젝트로 이식할 때 체크리스트

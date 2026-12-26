@@ -21,6 +21,10 @@
   "functions": {
     "<entry_fn>": {
       "params": ["payload", "timeout_ms"],
+      "param_types": {
+        "payload": "<InputType>",
+        "timeout_ms": "Milliseconds"
+      },
       "defaults": {"timeout_ms": "1000"},
       "returns": "<OutputType>"
     }
