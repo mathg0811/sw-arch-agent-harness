@@ -25,7 +25,9 @@ git branch -d feat/task-<id>
 ## 3. 리뷰 & 통합 순서 (2단 머지 정책 — `ADR-0003`)
 1. Coder 완료 → 오케스트레이터가 최신 `main` 기준으로 rebase하여 충돌 여부를 조기 노출한다.
 2. **Reviewer (Mode A)** 를 격리된 컨텍스트로 호출해 `git diff` + 계약서 기반으로 `PASS` 판정을 받는다.
-3. 반드시 PR을 생성해 GitHub Actions CI 전 계층 통과와 `python -m tests.architecture.check_merge_policy --base origin/main` 결과를 확인한다. **`HUMAN_MERGE_REQUIRED`이면 반드시 사람 머지 승인**을 받고, `AUTO_MERGE_ELIGIBLE` + CI + Reviewer `PASS`인 일반 구현 PR만 통합할 수 있다.
+3. 반드시 PR을 생성해 GitHub Actions CI 전 계층 통과(`gh pr checks --watch`)와 `python -m tests.architecture.check_merge_policy --base origin/main` 결과를 확인한다.
+   - **CI 실패 시:** Reviewer가 실패 로그를 진단하고, 허용 경로 내 구현·환경 오류면 Coder에게 수정·재푸시를 지시한다(회로 차단기: 동일·유사 실패 최대 3회 / 리뷰 왕복 최대 2회). 계약·보호 경로 변경이 필요하거나 한도 초과 시 즉시 중단하고 사람에게 보고한다.
+   - **CI 통과 시:** `HUMAN_MERGE_REQUIRED`(보호 경로 또는 `removed-doc-heading`)이면 반드시 사람 머지 승인을 받고, `AUTO_MERGE_ELIGIBLE` + CI + Reviewer `PASS`인 일반 구현 PR만 통합할 수 있다.
 
 ## 4. 회로 차단기 (Circuit Breaker) & 가설 고갈
 - 단일 Coder의 자동 수정 루프는 최대 **3회**, Reviewer 피드백 왕복은 최대 **2회**로 제한한다.

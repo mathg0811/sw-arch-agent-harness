@@ -39,7 +39,7 @@
 - **세션 전환(신호 기반):** 작업이 정상 진행 중이면 같은 세션을 유지한다. 모듈 경계가 완전히 바뀔 때, 회로 차단기 발동 / Reviewer `BLOCK` 시, 또는 앞선 규칙 참조가 흔들릴 때만 `STATE/HANDOFF.md`를 갱신하고 새 세션으로 전환한다.
 
 ## 6. 완료의 정의 (Done — `.github/workflows/ci.yml`과 동일)
-아래 로컬 게이트가 모두 exit code 0으로 통과하고, PR 작성 시 `.github/pull_request_template.md` 체크리스트를 채운다. 머지 가능 여부는 `uv run python -m tests.architecture.check_merge_policy --base origin/main`으로 기계 판정하며, `HUMAN_MERGE_REQUIRED`이면 반드시 사람 머지 승인을 요청하고 `AUTO_MERGE_ELIGIBLE` + CI 전 계층 PASS + `Reviewer Mode A` `PASS`일 때만 에이전트 머지를 허용한다(`ADR-0003`).
+아래 로컬 게이트가 모두 exit code 0으로 통과하고, PR 작성 시 `.github/pull_request_template.md` 체크리스트를 채운다. 문서를 수정한 경우 `check_merge_policy` 출력의 `removed-doc-heading` 목록을 직접 확인해 의도치 않은 섹션 삭제가 없는지 검증한다. 머지 가능 여부는 `uv run python -m tests.architecture.check_merge_policy --base origin/main`으로 기계 판정하며, `HUMAN_MERGE_REQUIRED`이면 반드시 사람 머지 승인을 요청하고 `AUTO_MERGE_ELIGIBLE` + CI 전 계층 PASS + `Reviewer Mode A` `PASS`일 때만 에이전트 머지를 허용한다(`ADR-0003`).
 1. `uv run python -m tests.architecture`
 2. `uv run python -m tests.architecture.check_merge_policy --base origin/main`
 3. `uv run ruff check src tests`
@@ -51,7 +51,14 @@
 9. `uv run python -m tests.architecture.ci_pytest tests/system/sil/ -m sil`
 10. `STATE/HANDOFF.md` 갱신 (마일스톤 완료 기준 달성 시 `STATE/MILESTONES.md` 검증 증적도 갱신)
 
-## 7. 반환 포맷 (완료 또는 중단 시)
+## 7. PR 제출 후 CI 확인 & 자가 수선 루프
+- PR 생성 후 원격 GitHub Actions CI 결과를 확인한다(`gh pr checks --watch`).
+- **CI 실패 시 원인 2분류:**
+  1. **허용 경로 내 구현·환경 오류**(린트, 타입, Linux/Python 버전 차이 등): 실패 로그를 확인해 수정·재푸시한다(동일·유사 실패 **최대 3회** 한도).
+  2. **계약·게이트·보호 경로 수정이 필요한 실패:** 재시도하지 않고 **즉시 중단·보고**한다.
+- **CI 통과 시:** `check_merge_policy`가 `AUTO_MERGE_ELIGIBLE`이고 `Reviewer Mode A`가 `PASS`이면 머지할 수 있고, `HUMAN_MERGE_REQUIRED`(보호 경로 또는 `removed-doc-heading`)이면 사람 검토·머지를 요청한다.
+
+## 8. 반환 포맷 (완료 또는 중단 시)
 - **변경 파일:** (경로 — 1줄 요약)
 - **계약 변동:** 없음 / 있음
 - **검증 결과:** (명령어 — PASS / FAIL, 실패 시 핵심 로그 원문)
