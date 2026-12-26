@@ -11,6 +11,7 @@ from tests.architecture._checks import (
     check_no_duplicate_helper_functions,
     check_no_module_cycles,
     check_no_private_module_imports,
+    check_no_shadow_tool_configs,
     check_no_silent_except_or_noqa_bypass,
     check_source_line_budget_and_split_names,
     check_src_layout_allowlist,
@@ -20,6 +21,7 @@ from tests.architecture._contract_checks import (
     check_test_integrity,
 )
 from tests.architecture._registry import REPO_ROOT
+from tests.architecture.check_merge_policy import classify_changed_paths
 from tests.architecture.ci_pytest import run_pytest_no_skip
 
 PKG = "demo_pkg"
@@ -351,3 +353,72 @@ def test_retains_h16_core_regression_checks(tmp_path: Path) -> None:
     assert any("common" in msg for msg in check_src_layout_allowlist(tmp_path))
     assert check_no_module_cycles(tmp_path)
     assert any("_funcs" in msg for msg in check_no_private_module_imports(tmp_path))
+
+
+# --- Issue #7: shadow tool configs, param_types drift, deterministic merge policy ---
+
+
+def test_issue7_catches_shadow_tool_configs(tmp_path: Path) -> None:
+    _write(tmp_path / "ruff.toml", "line-length = 200\n")
+    _write(tmp_path / "mypy.ini", "[mypy]\nignore_errors = True\n")
+    _write(tmp_path / "sub" / "pytest.ini", "[pytest]\n")
+    issues = check_no_shadow_tool_configs(tmp_path)
+    assert any("ruff.toml" in msg for msg in issues)
+    assert any("mypy.ini" in msg for msg in issues)
+    assert any("pytest.ini" in msg for msg in issues)
+
+
+def test_issue7_catches_api_param_type_drift(tmp_path: Path) -> None:
+    pkg_root = _init_pkg(tmp_path)
+    spec = {
+        "module": "m1",
+        "version": "1.0.0",
+        "exports": ["run_m1"],
+        "functions": {
+            "run_m1": {
+                "params": ["timeout_ms"],
+                "param_types": {"timeout_ms": "Milliseconds"},
+                "defaults": {"timeout_ms": "1000"},
+                "returns": "int",
+            }
+        },
+        "errors": ["InvalidInputError"],
+    }
+    _write(tmp_path / "contracts" / "m1.md", f"# m1\n```json\n{json.dumps(spec)}\n```\n")
+    _write(pkg_root / "modules" / "m1" / "__init__.py", "__all__ = ['run_m1']\n")
+    _write(
+        pkg_root / "modules" / "m1" / "api.py",
+        "def run_m1(timeout_ms: Milliseconds | None = 1000) -> int:\n    return 1\n",
+    )
+    _write(
+        tmp_path / "tests" / "contracts" / "test_m1_contract.py",
+        "import pytest\npytestmark = pytest.mark.contract\ndef test_ok(): pass\n",
+    )
+    issues = check_contract_spec_alignment(tmp_path)
+    assert any("param_types" in msg for msg in issues)
+
+
+def test_issue7_merge_policy_classifies_protected_and_normal_paths() -> None:
+    verdict_ok, protected_ok = classify_changed_paths(
+        [
+            "src/app_harness/modules/sample_module/_funcs/validation.py",
+            "tests/unit/test_sample_module_funcs.py",
+        ]
+    )
+    assert verdict_ok == "AUTO_MERGE_ELIGIBLE"
+    assert protected_ok == []
+
+    verdict_human, protected_human = classify_changed_paths(
+        [
+            "src/app_harness/modules/sample_module/api.py",
+            "tests/conftest.py",
+            "docs/adr/0003-tiered-merge-policy-and-h1-closure.md",
+            "contracts/sample_module.md",
+        ]
+    )
+    assert verdict_human == "HUMAN_MERGE_REQUIRED"
+    assert protected_human == [
+        "contracts/sample_module.md",
+        "docs/adr/0003-tiered-merge-policy-and-h1-closure.md",
+        "tests/conftest.py",
+    ]

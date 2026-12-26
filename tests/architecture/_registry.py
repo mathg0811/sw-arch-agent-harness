@@ -10,6 +10,7 @@ from tests.architecture._checks import (
     check_no_duplicate_helper_functions,
     check_no_module_cycles,
     check_no_private_module_imports,
+    check_no_shadow_tool_configs,
     check_no_silent_except_or_noqa_bypass,
     check_no_utf8_bom,
     check_source_line_budget_and_split_names,
@@ -100,6 +101,14 @@ GATE_REGISTRY: tuple[GateSpec, ...] = (
         check=check_no_duplicate_helper_functions,
         remediation=(
             "shared/funcs/의 공용 함수를 재사용하거나 중복 헬퍼를 shared/funcs/로 승격하세요."
+        ),
+    ),
+    GateSpec(
+        gate_id="NO_SHADOW_TOOL_CONFIGS",
+        check=check_no_shadow_tool_configs,
+        remediation=(
+            "ruff.toml, mypy.ini, pytest.ini, tox.ini, setup.cfg 등 별도 도구 설정 파일을 "
+            "제거하고 모든 설정을 pyproject.toml에 단일 유지하세요."
         ),
     ),
     GateSpec(

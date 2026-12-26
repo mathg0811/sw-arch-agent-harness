@@ -7,6 +7,7 @@
 - 리뷰·전수 감사·복구: `.agents/reviewer.md` (Mode A / Mode B)
 - 병렬 멀티에이전트: `.agents/orchestrator.md` (단일 순차 작업 시 미사용)
 - 구조·테스트 기준: `docs/ARCHITECTURE.md`, `tests/<layer>/README.md`, `STATE/MILESTONES.md`
+- 기존 프로젝트 리팩터링·운영 지식 보존: `docs/LEGACY_MIGRATION.md`, `STATE/_REFACTORING_MILESTONES_TEMPLATE.md`
 
 ## 1. 3단 계층 원칙 (단일 패키지 `src/<pkg>/` + 평면 1단계 계약)
 `src/` 아래에는 단일 프로젝트 패키지 폴더(`src/<pkg>/`, 현재 `src/app_harness/`)만 두며 그 하위는 아래 4계층만 허용한다.
@@ -27,9 +28,9 @@
 
 ## 3. 절대 금지 (위반 필요 시 즉시 중단 후 보고)
 1. 승인 없는 `contracts/*` 및 공개 시그니처·endpoint·단위·좌표계·에러 코드 변경
-2. 예외를 삼키고 기본값(`None`, `0`, `""`, `[]`, `{}`)으로 치환하는 임시 fallback, `contextlib.suppress`, `hold-last` 우회
+2. **계약에 명시되지 않은** 임시 fallback(예외 삼킴 후 `None`/`0`/`""`/`[]`/`{}` 치환), `contextlib.suppress`, 무단 `hold-last` 우회
 3. 기존 테스트의 assertion 삭제, `pytest.raises(Exception)` 광역화, 허용 오차(`atol`/`rtol`) 완화, 무단 `skip`/`skipif`/`importorskip`, `# noqa` / `# ruff: noqa`로 복잡도·예외 규칙 억제
-4. 선언한 허용 경로 밖의 파일 수정, PR/CI·아키텍처 게이트 우회, 및 **보호 경로(`contracts/**`, `tests/contracts/**`, `tests/architecture/**`, `AGENTS.md`, `.agents/**`, `.github/**`, `pyproject.toml`)가 포함된 PR의 에이전트 직접 머지**
+4. 선언한 허용 경로 밖의 파일 수정, PR/CI·아키텍처 게이트 우회, 및 **보호 경로(`contracts/**`, `tests/contracts/**`, `tests/architecture/**`, `**/conftest.py`, `docs/adr/**`, `AGENTS.md`, `.agents/**`, `.github/**`, `pyproject.toml`)가 포함된 PR의 에이전트 직접 머지** (판정은 `python -m tests.architecture.check_merge_policy`로 기계 확인)
 
 ## 4. 오버엔지니어링 브레이크 & 회로 차단기
 - **최소 변경 원칙:** 요청되지 않은 추상화, 1회용 래퍼, 불필요한 옵션 플래그를 추가하지 않는다.

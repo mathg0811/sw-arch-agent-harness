@@ -9,7 +9,7 @@
 - 실행할 검증 명령어:
 
 ## 2. 구현 전 필수 확인
-1. 대상 모듈의 `contracts/<module>.md`와 `STATE/HANDOFF.md`를 먼저 읽는다(필요 시 `STATE/MILESTONES.md`로 전체 목표 확인).
+1. 대상 모듈의 `contracts/<module>.md`와 `STATE/HANDOFF.md`를 먼저 읽는다(필요 시 `STATE/MILESTONES.md`로 전체 목표 확인; 기존 프로젝트 리팩터링 시 `docs/LEGACY_MIGRATION.md`의 운영 지식 `유지/변경/삭제/모름` 분류를 먼저 수행한다).
 2. 신규 유틸/연산 함수를 작성하기 전에 **`src/<pkg>/shared/funcs/`** 를 조회해 기존 공용 함수가 있으면 재사용한다.
 3. 공용 함수 수정이 불가피하면 영향 받는 **전체 모듈의 계약·통합 테스트**를 검증 명령어에 포함한다.
 4. 테스트 추가 시 해당 폴더(`tests/<layer>/README.md`)의 템플릿 가이드를 따르고, 테스트 함수/모듈에 `@pytest.mark.<layer>` 마커를 반드시 부착한다.
@@ -39,16 +39,17 @@
 - **세션 전환(신호 기반):** 작업이 정상 진행 중이면 같은 세션을 유지한다. 모듈 경계가 완전히 바뀔 때, 회로 차단기 발동 / Reviewer `BLOCK` 시, 또는 앞선 규칙 참조가 흔들릴 때만 `STATE/HANDOFF.md`를 갱신하고 새 세션으로 전환한다.
 
 ## 6. 완료의 정의 (Done — `.github/workflows/ci.yml`과 동일)
-아래 로컬 게이트가 모두 exit code 0으로 통과하고, PR 작성 시 `.github/pull_request_template.md` 체크리스트를 채운다. 보호 경로(계약·게이트·헌장·CI)가 포함된 PR은 반드시 사람 머지 승인을 요청하고, 보호 경로 변경이 0건인 일반 구현 PR은 CI 전 계층 PASS + `Reviewer Mode A` `PASS` 후 머지할 수 있다(`ADR-0003`).
+아래 로컬 게이트가 모두 exit code 0으로 통과하고, PR 작성 시 `.github/pull_request_template.md` 체크리스트를 채운다. 머지 가능 여부는 `uv run python -m tests.architecture.check_merge_policy --base origin/main`으로 기계 판정하며, `HUMAN_MERGE_REQUIRED`이면 반드시 사람 머지 승인을 요청하고 `AUTO_MERGE_ELIGIBLE` + CI 전 계층 PASS + `Reviewer Mode A` `PASS`일 때만 에이전트 머지를 허용한다(`ADR-0003`).
 1. `uv run python -m tests.architecture`
-2. `uv run ruff check src tests`
-3. `uv run mypy src tests`
-4. `uv run python -m tests.architecture.ci_pytest tests/architecture/`
-5. `uv run python -m tests.architecture.ci_pytest tests/unit/ -m unit`
-6. `uv run python -m tests.architecture.ci_pytest tests/contracts/ -m contract`
-7. `uv run python -m tests.architecture.ci_pytest tests/integration/ -m integration`
-8. `uv run python -m tests.architecture.ci_pytest tests/system/sil/ -m sil`
-9. `STATE/HANDOFF.md` 갱신 (마일스톤 완료 기준 달성 시 `STATE/MILESTONES.md` 검증 증적도 갱신)
+2. `uv run python -m tests.architecture.check_merge_policy --base origin/main`
+3. `uv run ruff check src tests`
+4. `uv run mypy src tests`
+5. `uv run python -m tests.architecture.ci_pytest tests/architecture/`
+6. `uv run python -m tests.architecture.ci_pytest tests/unit/ -m unit`
+7. `uv run python -m tests.architecture.ci_pytest tests/contracts/ -m contract`
+8. `uv run python -m tests.architecture.ci_pytest tests/integration/ -m integration`
+9. `uv run python -m tests.architecture.ci_pytest tests/system/sil/ -m sil`
+10. `STATE/HANDOFF.md` 갱신 (마일스톤 완료 기준 달성 시 `STATE/MILESTONES.md` 검증 증적도 갱신)
 
 ## 7. 반환 포맷 (완료 또는 중단 시)
 - **변경 파일:** (경로 — 1줄 요약)
