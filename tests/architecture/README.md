@@ -6,8 +6,12 @@ Python `ast` 정적 파싱으로 자동 감시하는 **아키텍처 적합성 �
 ## 실행 방식 (pytest 자가호스팅 우회 방지)
 - **독립 실행기:** `uv run python -m tests.architecture` — pytest 및 `conftest.py` 없이 모든 검사기를 직접 실행하고 위반 시 exit 1 반환 (CI에서 pytest보다 먼저 실행).
 - **CI skip 차단 래퍼:** `uv run python -m tests.architecture.ci_pytest <args>` — HIL 외 테스트에서 실패, 0건 실행, 또는 **skip 1건 이상** 발생 시 exit 1 반환.
-- **머지 정책 기계 판정기:** `uv run python -m tests.architecture.check_merge_policy --base origin/main` — 변경 파일 중 보호 경로(`contracts/**`, `tests/contracts/**`, `tests/architecture/**`, `**/conftest.py`, `docs/adr/**`, `AGENTS.md`, `.agents/**`, `.github/**`, `pyproject.toml`) 포함 여부를 판정해 `AUTO_MERGE_ELIGIBLE` 또는 `HUMAN_MERGE_REQUIRED`를 출력.
+- **머지 정책 기계 판정기:** `uv run python -m tests.architecture.check_merge_policy --base origin/main` — 변경 파일 중 보호 경로(`contracts/**`, `tests/contracts/**`, `tests/architecture/**`, `**/conftest.py`, `docs/adr/**`, `AGENTS.md`, `.agents/**`, `.github/**`, `pyproject.toml`) 포함 여부와 `.md` 헤딩 삭제(`removed-doc-heading`)를 판정해 `AUTO_MERGE_ELIGIBLE` 또는 `HUMAN_MERGE_REQUIRED`를 출력.
 - `test_boundaries.py`는 독립 실행기와 동일한 검사 레지스트리(`_registry.py`)를 공유하므로 검사 누락이 발생하지 않는다.
+
+## Coder Agent 지침
+- 실패 시 에러 메시지의 `Remediation:` 안내를 먼저 따른다.
+- 이 테스트를 완화하거나 우회하지 않는다. 예외가 정말 필요하면 `.github/ISSUE_TEMPLATE/architecture_drift.md`로 Git Issue를 등록해 승인을 받는다.
 
 ## 검사 항목 (`_registry.py`, `_checks.py`, `_contract_checks.py`)
 1. **단일 패키지 & Allowlist 강제:** `src/<pkg>/` 단일 패키지 + `apps`/`modules`/`adapters`/`shared` 4계층만 허용, `modules/` 하위는 `_`로 시작하지 않는 패키지 폴더만 허용(`modules/_legacy/` 차단), 패키지 루트·4계층 `__init__.py`는 docstring·`__future__` 외 코드 금지
@@ -25,7 +29,3 @@ Python `ast` 정적 파싱으로 자동 감시하는 **아키텍처 적합성 �
 - 속이 빈 형식적 assertion 테스트
 - 좁은 예외 타입(`except ValueError:`) 내부의 `hold-last` 우회
 - 함수 이름을 바꾸고 구현을 살짝 변형한 코드 복제
-
-## Coder Agent 지침
-- 실패 시 에러 메시지의 `Remediation:` 안내를 먼저 따른다.
-- 이 테스트를 완화하거나 우회하지 않는다. 예외가 정말 필요하면 `.github/ISSUE_TEMPLATE/architecture_drift.md`로 Git Issue를 등록해 승인을 받는다.
