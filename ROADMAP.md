@@ -8,9 +8,9 @@
 | ID | 목표 | 대상 버전 | 상태 | 완료일 | 기준 커밋 / PR |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | **H1** | 3단 아키텍처 + 평면 계약 + 5계층 테스트 + 독립 아키텍처 게이트 + Reviewer Mode A/B + Pre-Mortem + Dry-Run 가이드 + 2단 머지 정책 + 운영 지식 보존·리팩터링 가이드 기준선 완성 (`ADR-0001`~`0003`) | `v0.1.6` | **DONE** | 2026-12-26 | `v0.1.0` + PR #1, #3, #4, #5, #6, #9 |
-| **H2** | 실행·운영 아키텍처 보강 (단일 Config 스키마 검증, Observability/구조화 로깅, 타임아웃·취소·리소스 수명 패턴) | `v0.2.0` | **PLANNED** | — | — |
-| **H3** | AI 추론 모델 파이프라인 계약·어댑터 격리 및 검증 전략 (텐서/버전 스키마, 비결정성, 허용 오차, 모델 해시 고정, 지연·메모리 예산) | `v0.3.0` | **PLANNED** | — | — |
-| **H4** | 기존 대형 저장소 점진 이관 패턴 (Baseline Ratchet 허용 목록, `Reviewer Mode B` 실전 복구 검증) | `v0.4.0` | **PLANNED** | — | — |
+| **H2** | 실행·운영 아키텍처 보강 (`AppConfig` Fail-Fast 로딩·검증, 경량 구조화 JSON 로깅 기본 옵션, `modules`/`shared` `print()` 차단, `Reviewer Mode B` 레벨 스코프 정교화) | `v0.2.0` | **DONE** | 2026-12-27 | PR #11 |
+| **H4** | 기존 대형 저장소 점진 이관 패턴 (Baseline Ratchet 허용 목록 + `baseline.json` 보호 경로 남용 방지, `Reviewer Mode B` 실전 복구 검증) — 범용 템플릿 완성 단계 | `v0.3.0` | **PLANNED** | — | — |
+| **H3** | AI 추론 모델 파이프라인 계약·어댑터 격리 및 검증 전략 (텐서/버전 스키마, 비결정성, 허용 오차, 모델 해시 고정, 지연·메모리 예산) — AI/Vision 특화 확장 | `v0.4.0` | **PLANNED** | — | — |
 
 ---
 
@@ -25,19 +25,19 @@
   - `H1.11` (PR #9, Issue #7·#8 반영): 그림자 도구 설정 차단(`NO_SHADOW_TOOL_CONFIGS`), `contract-spec` `param_types` AST 검증, 보호 경로(`**/conftest.py`, `docs/adr/**`) 확장 + `check_merge_policy` 기계 판정기, `docs/LEGACY_MIGRATION.md` + `STATE/_REFACTORING_MILESTONES_TEMPLATE.md` 운영 지식 보존·리팩터링 가이드, `Reviewer Mode A` 허용 경로 입력 보강
 - **다음 단계:** 이론상 재감사 루프를 종료하고, **실제 프로젝트 적용(또는 `docs/AGENT_DRY_RUN.md` 실전 테스트)** 및 **H2(실행·운영 아키텍처)** 로 전환한다.
 
-## H2 — 실행·운영 아키텍처 (`v0.2.0`) — PLANNED
+## H2 — 실행·운영 아키텍처 (`v0.2.0`) — DONE
 - **완료 기준 (Exit Criteria):**
-  - [ ] `apps/` 단일 Config 로딩·스키마 검증(Fail-Fast) 표준 패턴 및 참조 구현
-  - [ ] Observability(구조화 로깅·Correlation ID·에러 컨텍스트) 계층 책임 규약 및 `tests/architecture/` 규칙
-  - [ ] 타임아웃·취소 전파·리소스 해제 소유권 규약(앱 시작 시 조립 → 실행 → 종료 해제) 및 결함 주입 테스트
+  - [x] `apps/sample_app/config.py` 단일 `AppConfig` 로딩·`schema_version`·Fail-Fast 검증 표준 패턴 및 단위 테스트(`tests/unit/test_app_config.py`)
+  - [x] `shared/logging.py` 경량 구조화 JSON 로깅 기본 옵션(`apps/`·`adapters/` 경계 로깅, 외부 싱크 확장 개방) 및 `modules`/`shared` `print()` 차단 게이트
+  - [x] `Reviewer Mode B`를 작업 레벨별 스코프 감사로 정교화 (리소스 해제 패턴은 언어·앱별 차이 및 오버엔지니어링 방지를 위해 초기 정형화하지 않음)
 
-## H3 — AI 추론 모델 파이프라인 계약 및 테스트 (`v0.3.0`) — PLANNED
+## H4 — 기존 대형 저장소 점진 이관 패턴 (`v0.3.0`, 범용 템플릿 완성) — PLANNED
+- **완료 기준 (Exit Criteria):**
+  - [x] 운영 지식 보존 가이드(`docs/LEGACY_MIGRATION.md`) 및 리팩터링 전용 마일스톤 템플릿(`STATE/_REFACTORING_MILESTONES_TEMPLATE.md`) 작성 (H1.11 선행 반영)
+  - [ ] 기존 위반을 동결하고 신규 위반만 0건으로 막는 Baseline Ratchet 허용 목록 구현 (`tests/architecture/` + `baseline.json`을 `check_merge_policy.py` 보호 경로에 포함해 에이전트 우회 남용 차단)
+  - [ ] `Reviewer Mode B` 레벨별 감사 → 정리 제안서 → Issue 승인 → 단계적 리팩터링 실전 워크플로우 검증
+
+## H3 — AI 추론 모델 파이프라인 계약 및 테스트 (`v0.4.0`, AI/Vision 특화 확장) — PLANNED
 - **완료 기준 (Exit Criteria):**
   - [ ] 모델 런타임 어댑터 격리 및 모델 버전·가중치 해시·입출력 텐서/수치 규약 계약 템플릿
   - [ ] 비결정성·수치 허용 오차(`atol`/`rtol`)·지연/메모리 예산·골든 데이터셋 회귀 검증 템플릿
-
-## H4 — 기존 대형 저장소 점진 이관 패턴 (`v0.4.0`) — PLANNED
-- **완료 기준 (Exit Criteria):**
-  - [x] 운영 지식 보존 가이드(`docs/LEGACY_MIGRATION.md`) 및 리팩터링 전용 마일스톤 템플릿(`STATE/_REFACTORING_MILESTONES_TEMPLATE.md`) 작성 (H1.11 선행 반영)
-  - [ ] 기존 위반을 동결하고 신규 위반만 0건으로 막는 Baseline Ratchet 허용 목록 구현 (`tests/architecture/`)
-  - [ ] `Reviewer Mode B` 전수 감사 → 정리 제안서 → Issue 승인 → 단계적 리팩터링 실전 워크플로우 검증
