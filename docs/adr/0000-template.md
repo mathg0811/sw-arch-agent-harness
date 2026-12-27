@@ -1,19 +1,19 @@
-# ADR-0000: <결정 제목>
+# ADR-0000: <Decision Title>
 
-- **날짜:** `YYYY-MM-DD`
-- **상태:** Proposed | Accepted | Deprecated | Superseded by ADR-XXXX
-- **영향 범위:** `apps` | `modules` | `adapters` | `contracts`
+- **Date:** `YYYY-MM-DD`
+- **Status:** Proposed | Accepted | Deprecated | Superseded by ADR-XXXX
+- **Scope:** `apps` | `modules` | `adapters` | `contracts`
 
-## 1. 배경 (Context)
-이 결정이 필요했던 기술적 제약과 문제.
+## 1. Context
+Technical constraints and problem statement that motivated this decision.
 
-## 2. 결정 (Decision)
-선택한 구조와 경계(1~3문장).
+## 2. Decision
+Chosen architecture and boundary rules (1–3 sentences).
 
-## 3. 기각한 대안 (Alternatives Rejected)
-- **대안 A:** 기각 사유
-- **대안 B:** 기각 사유
+## 3. Alternatives Rejected
+- **Alternative A:** Reason for rejection
+- **Alternative B:** Reason for rejection
 
-## 4. 결과 및 재검토 조건 (Consequences)
-- 얻는 것 / 감수하는 비용
-- 어떤 조건이 바뀌면 이 결정을 다시 여는가
+## 4. Consequences & Re-evaluation Triggers
+- Benefits gained / trade-offs accepted
+- Conditions under which this decision should be revisited
