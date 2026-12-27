@@ -18,9 +18,16 @@ PROTECTED_PREFIXES = (
 _HEADING_RE = re.compile(r"^#{1,3}\s+.+")
 
 
+def _normalize_repo_path(raw_path: str) -> str:
+    normalized = raw_path.replace("\\", "/")
+    while normalized.startswith("./"):
+        normalized = normalized.removeprefix("./")
+    return normalized.lstrip("/")
+
+
 def is_protected_path(raw_path: str) -> bool:
     """Return True if a repo-relative path requires human review/merge per ADR-0003."""
-    normalized = raw_path.replace("\\", "/").lstrip("./")
+    normalized = _normalize_repo_path(raw_path)
     if normalized in PROTECTED_EXACT:
         return True
     if any(normalized.startswith(prefix) for prefix in PROTECTED_PREFIXES):
@@ -38,15 +45,19 @@ def _extract_diff_md_path(line: str) -> str | None:
 
 def find_removed_doc_headings(diff_text: str) -> list[tuple[str, str]]:
     """Extract markdown headings (# / ## / ###) removed in a unified diff and not re-added."""
+    old_file: str | None = None
     current_file: str | None = None
     removed_by_file: dict[str, list[str]] = {}
     added_by_file: dict[str, set[str]] = {}
 
     for line in diff_text.splitlines():
-        if line.startswith(("+++ ", "--- ")):
-            parsed = _extract_diff_md_path(line)
-            if line.startswith("+++ ") or current_file is None:
-                current_file = parsed
+        if line.startswith("--- "):
+            old_file = _extract_diff_md_path(line)
+            continue
+        if line.startswith("+++ "):
+            current_file = (
+                old_file if line.strip() == "+++ /dev/null" else _extract_diff_md_path(line)
+            )
             continue
         if current_file is None or not line.startswith(("-", "+")):
             continue
@@ -71,17 +82,18 @@ def classify_changed_paths(
     *,
     removed_doc_headings: list[tuple[str, str]] | None = None,
 ) -> tuple[str, list[str]]:
-    protected = sorted({p.replace("\\", "/").lstrip("./") for p in paths if is_protected_path(p)})
+    protected = sorted({_normalize_repo_path(p) for p in paths if is_protected_path(p)})
     if protected or removed_doc_headings:
         return "HUMAN_MERGE_REQUIRED", protected
     return "AUTO_MERGE_ELIGIBLE", []
 
 
-def _git_changed_files(base_ref: str) -> list[str]:
+def _git_changed_files(base_ref: str, *, cwd: str | None = None) -> list[str]:
     proc = subprocess.run(
-        ["git", "diff", "--name-only", f"{base_ref}...HEAD"],
+        ["git", "diff", "--name-only", "--no-renames", f"{base_ref}...HEAD"],
         capture_output=True,
         text=True,
+        cwd=cwd,
         check=False,
     )
     if proc.returncode != 0:
@@ -89,13 +101,14 @@ def _git_changed_files(base_ref: str) -> list[str]:
     return [line.strip() for line in proc.stdout.splitlines() if line.strip()]
 
 
-def _git_markdown_diff(base_ref: str) -> str:
+def _git_markdown_diff(base_ref: str, *, cwd: str | None = None) -> str:
     proc = subprocess.run(
-        ["git", "diff", "--unified=0", f"{base_ref}...HEAD", "--", "*.md"],
+        ["git", "diff", "--no-renames", "--unified=0", f"{base_ref}...HEAD", "--", "*.md"],
         capture_output=True,
         text=True,
         encoding="utf-8",
         errors="replace",
+        cwd=cwd,
         check=False,
     )
     if proc.returncode != 0:

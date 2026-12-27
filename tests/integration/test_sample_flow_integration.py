@@ -63,4 +63,4 @@ def test_run_app_logs_failure_and_propagates_timeout_from_config() -> None:
         "adapter.infer.timeout",
         "app.run.failed",
     ]
-    assert records[-1]["error_type"] == "DependencyTimeoutError"
+    assert records[-1]["fields"]["error_type"] == "DependencyTimeoutError"

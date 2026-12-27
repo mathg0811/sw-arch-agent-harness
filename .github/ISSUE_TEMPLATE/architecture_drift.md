@@ -32,6 +32,6 @@ labels: ["architecture", "needs-triage"]
   1. (Option A — Recommended)
   2. (Option B — Alternative)
 
-## 5. Decision (Human Approval)
+## 5. Decision (to be completed by a human only)
 - [ ] Approved (assign to next slice)
 - [ ] Rejected / Deferred (record rationale)

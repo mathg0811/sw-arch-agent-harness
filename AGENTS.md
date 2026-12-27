@@ -29,7 +29,7 @@ Only a single project package directory (`src/<pkg>/`, currently `src/app_harnes
 ## 3. Absolute Prohibitions (Stop Immediately and Report if Required)
 1. Unapproved changes to `contracts/*` or any public signature, endpoint, unit, coordinate system, or error code.
 2. Uncontracted ad-hoc fallbacks (**not explicitly specified in the contract** — swallowing exceptions and returning `None`/`0`/`""`/`[]`/`{}`), `contextlib.suppress`, or unauthorized `hold-last` workarounds.
-3. Deleting existing test assertions, broadening `pytest.raises(Exception)`, loosening numerical tolerances (`atol`/`rtol`), unauthorized `skip`/`skipif`/`importorskip`, or suppressing complexity/exception rules via `# noqa` / `# ruff: noqa`.
+3. Deleting existing test assertions, broadening expected exceptions to `pytest.raises(Exception)`, loosening numerical tolerances (`atol`/`rtol`), unauthorized `skip`/`skipif`/`importorskip`, or suppressing complexity/exception rules via `# noqa` / `# ruff: noqa`.
 4. Editing files outside the declared allowed paths, bypassing PR/CI or architecture gates, and **agent direct merge of any PR touching protected paths (`contracts/**`, `tests/contracts/**`, `tests/architecture/**`, `**/conftest.py`, `docs/adr/**`, `AGENTS.md`, `.agents/**`, `.github/**`, `pyproject.toml`)** — mechanically verified via `python -m tests.architecture.check_merge_policy`.
 
 ## 4. Over-Engineering Brakes & Circuit Breaker
@@ -42,6 +42,6 @@ Only a single project package directory (`src/<pkg>/`, currently `src/app_harnes
 - Before modifying code, output the following 4 lines:
   - `Goal:` / `Allowed paths:` / `Contract change:` / `Verification commands:`
 - **Two-step new module procedure:** (1) Draft the contract from `contracts/_TEMPLATE.md` and obtain human approval -> (2) Implement `src/<pkg>/modules/<m>/` and `tests/contracts/test_<m>_contract.py`.
-- If drift is discovered in an existing out-of-scope file, do not edit it; log it under `DEFER` in `STATE/HANDOFF.md` (if it is a severe contract breach blocking work, stop immediately and report).
-- All repository artifacts (documentation, code comments, commit messages, PR descriptions, and GitHub Issues) MUST be written in concise, accurate technical English.
+- If drift is discovered in an existing out-of-scope file, do not edit it; log it under `DEFER` in `STATE/HANDOFF.md` (if it is a severe contract breach, stop immediately and report).
+- All repository artifacts (documentation, code comments, commit messages, PR descriptions, and GitHub Issues) MUST be written in concise, accurate technical English. When requesting human approval, also summarize the decision in the user's language in chat.
 - Every change MUST pass all gates in `.github/workflows/ci.yml` (`python -m tests.architecture`, `ruff`, `mypy src tests`, `architecture`, `unit`, `contracts`, `integration`, `sil`) and be submitted via PR. **Tiered Merge Policy (`ADR-0003`):** PRs touching protected paths (contracts, gates, charter, CI) MUST be reviewed and merged by a human; standard implementation PRs with zero protected-path changes may be merged by an agent only when all CI layers PASS and `Reviewer Mode A` returns `PASS`.

@@ -22,8 +22,13 @@ from tests.architecture._contract_checks import (
 )
 from tests.architecture._registry import REPO_ROOT
 from tests.architecture.check_merge_policy import (
+    PROTECTED_EXACT,
+    PROTECTED_PREFIXES,
+    _git_changed_files,
+    _git_markdown_diff,
     classify_changed_paths,
     find_removed_doc_headings,
+    is_protected_path,
 )
 from tests.architecture.ci_pytest import run_pytest_no_skip
 
@@ -451,3 +456,71 @@ def test_catches_silent_markdown_heading_deletion_and_requires_human_merge() -> 
     verdict, protected = classify_changed_paths(["ROADMAP.md"], removed_doc_headings=removed)
     assert verdict == "HUMAN_MERGE_REQUIRED"
     assert protected == []
+
+
+def test_merge_policy_protects_every_configured_entry_including_dot_prefixes() -> None:
+    expected_samples = (
+        list(PROTECTED_EXACT)
+        + [f"{prefix}sample.md" for prefix in PROTECTED_PREFIXES]
+        + [f"./{prefix}nested/file.yml" for prefix in PROTECTED_PREFIXES]
+        + [r".\.agents\coder.md", r".github\workflows\ci.yml", "tests/unit/conftest.py"]
+    )
+    for sample in expected_samples:
+        assert is_protected_path(sample), f"expected protected path: {sample}"
+        verdict, protected = classify_changed_paths([sample])
+        assert verdict == "HUMAN_MERGE_REQUIRED", f"missed protection for {sample}"
+        assert len(protected) == 1
+
+
+def test_merge_policy_catches_full_markdown_file_deletion() -> None:
+    diff_text = (
+        "diff --git a/docs/ARCHITECTURE.md b/docs/ARCHITECTURE.md\n"
+        "deleted file mode 100644\n"
+        "--- a/docs/ARCHITECTURE.md\n"
+        "+++ /dev/null\n"
+        "@@ -1,3 +0,0 @@\n"
+        "-# Architecture\n"
+        "-## 1. Purpose\n"
+        "-Body\n"
+    )
+    removed = find_removed_doc_headings(diff_text)
+    assert removed == [
+        ("docs/ARCHITECTURE.md", "# Architecture"),
+        ("docs/ARCHITECTURE.md", "## 1. Purpose"),
+    ]
+    verdict, _ = classify_changed_paths(["docs/ARCHITECTURE.md"], removed_doc_headings=removed)
+    assert verdict == "HUMAN_MERGE_REQUIRED"
+
+
+def test_merge_policy_catches_protected_file_rename_and_doc_delete_in_git(tmp_path: Path) -> None:
+    def _git(*args: str) -> None:
+        proc = subprocess.run(
+            ["git", *args],
+            cwd=tmp_path,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert proc.returncode == 0, proc.stderr
+
+    _git("init", "-b", "main")
+    _git("config", "user.email", "test@example.com")
+    _git("config", "user.name", "Test User")
+    _write(tmp_path / "tests" / "contracts" / "test_m.py", "def test_ok():\n    assert True\n")
+    _write(tmp_path / "docs" / "guide.md", "# Guide\n## Keep Me\nBody\n")
+    _git("add", "-A")
+    _git("commit", "-m", "init")
+
+    _git("checkout", "-b", "feat/move")
+    (tmp_path / "tests" / "unit").mkdir(parents=True, exist_ok=True)
+    _git("mv", "tests/contracts/test_m.py", "tests/unit/test_m.py")
+    _git("rm", "docs/guide.md")
+    _git("commit", "-m", "move protected test and delete doc")
+
+    changed = _git_changed_files("main", cwd=str(tmp_path))
+    removed = find_removed_doc_headings(_git_markdown_diff("main", cwd=str(tmp_path)))
+    verdict, protected = classify_changed_paths(changed, removed_doc_headings=removed)
+    assert verdict == "HUMAN_MERGE_REQUIRED"
+    assert "tests/contracts/test_m.py" in protected
+    assert ("docs/guide.md", "# Guide") in removed
+    assert ("docs/guide.md", "## Keep Me") in removed

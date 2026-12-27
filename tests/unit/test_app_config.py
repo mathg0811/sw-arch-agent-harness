@@ -63,6 +63,16 @@ def test_load_config_rejects_missing_file(tmp_path: Path) -> None:
         load_config(config_file=tmp_path / "missing.json", env={})
 
 
+def test_load_config_rejects_unknown_config_keys_fail_fast(tmp_path: Path) -> None:
+    cfg_path = tmp_path / "typo.json"
+    cfg_path.write_text(
+        json.dumps({"schema_version": 1, "default_timeout_mss": 500}),
+        encoding="utf-8",
+    )
+    with pytest.raises(InvalidInputError, match="unknown config file key"):
+        load_config(config_file=cfg_path, env={})
+
+
 @pytest.mark.parametrize(
     "bad_env",
     [

@@ -1,7 +1,7 @@
 # Legacy Refactoring & Operational Knowledge Preservation Guide
 
 Use this guide when migrating an existing project into this architecture or recovering a runaway/corrupted codebase.
-Core principle: **"Discard polluted structure, but never silently lose hard-won operational knowledge — exception handling, retries, thresholds, logging, alerts, and safety behaviors."**
+Core principle: **"Discard polluted structure, but never silently lose a single piece of hard-won operational knowledge — exception handling, retries, thresholds, logging, alerts, and safety behaviors."**
 
 ## 1. Choose a Migration Path (Phase R0)
 1. **Path A — In-Place Modernization:** When the app's end-to-end runtime flow can still be clearly explained.

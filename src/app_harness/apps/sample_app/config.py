@@ -12,6 +12,14 @@ from app_harness.shared.types import Milliseconds
 
 SUPPORTED_CONFIG_SCHEMA_VERSION = 1
 ALLOWED_LOG_LEVELS = frozenset({"DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"})
+ALLOWED_CONFIG_FILE_KEYS = frozenset(
+    {
+        "schema_version",
+        "default_timeout_ms",
+        "log_level",
+        "adapter_simulated_delay_ms",
+    }
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -66,6 +74,9 @@ def _load_file_overrides(config_file: Path) -> dict[str, object]:
             f"unsupported config schema_version={version!r} "
             f"(expected {SUPPORTED_CONFIG_SCHEMA_VERSION})"
         )
+    unknown_keys = sorted(set(data) - ALLOWED_CONFIG_FILE_KEYS)
+    if unknown_keys:
+        raise InvalidInputError(f"unknown config file key(s): {unknown_keys}")
     return data
 
 
