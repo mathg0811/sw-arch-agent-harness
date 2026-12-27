@@ -5,6 +5,13 @@ import subprocess
 import sys
 from pathlib import Path
 
+from tests.architecture.__main__ import main as arch_main
+from tests.architecture._baseline import (
+    BASELINE_REL_PATH,
+    NON_BASELINABLE_GATES,
+    BaselineSchemaError,
+    load_baseline,
+)
 from tests.architecture._checks import (
     check_layer_boundaries,
     check_no_direct_env_or_io_in_pure_layers,
@@ -20,7 +27,8 @@ from tests.architecture._contract_checks import (
     check_contract_spec_alignment,
     check_test_integrity,
 )
-from tests.architecture._registry import REPO_ROOT
+from tests.architecture._registry import GATE_REGISTRY, REPO_ROOT
+from tests.architecture.baseline import main as baseline_main
 from tests.architecture.check_merge_policy import (
     PROTECTED_EXACT,
     PROTECTED_PREFIXES,
@@ -524,3 +532,167 @@ def test_merge_policy_catches_protected_file_rename_and_doc_delete_in_git(tmp_pa
     assert "tests/contracts/test_m.py" in protected
     assert ("docs/guide.md", "# Guide") in removed
     assert ("docs/guide.md", "## Keep Me") in removed
+
+
+# --- H4: Baseline Ratchet & anti-abuse checks ---
+
+
+def _init_minimal_valid_repo(tmp_path: Path) -> Path:
+    pkg_root = _init_pkg(tmp_path)
+    _write(pkg_root / "shared" / "__init__.py", "from __future__ import annotations\n")
+    _write(pkg_root / "modules" / "__init__.py", "from __future__ import annotations\n")
+    _write(pkg_root / "modules" / "legacy" / "__init__.py", '__all__ = ["run"]\n')
+    _write(
+        pkg_root / "modules" / "legacy" / "api.py",
+        "from __future__ import annotations\n\ndef run() -> int:\n    return 1\n",
+    )
+    _write(
+        tmp_path / "contracts" / "legacy.md",
+        "# Contract: legacy\n\n```json\n"
+        + json.dumps(
+            {
+                "module": "legacy",
+                "version": "1.0.0",
+                "exports": ["run"],
+                "functions": {"run": {"params": [], "defaults": {}, "returns": "int"}},
+                "errors": [],
+            }
+        )
+        + "\n```\n",
+    )
+    _write(
+        tmp_path / "tests" / "contracts" / "test_legacy_contract.py",
+        "import pytest\n\npytestmark = pytest.mark.contract\n\ndef test_ok() -> None:\n"
+        "    assert 1 == 1\n",
+    )
+    return pkg_root
+
+
+def test_h4_baseline_ratchet_freezes_legacy_and_blocks_new_violations(tmp_path: Path) -> None:
+    pkg_root = _init_minimal_valid_repo(tmp_path)
+    api_path = pkg_root / "modules" / "legacy" / "api.py"
+    big_path = pkg_root / "modules" / "legacy" / "_funcs" / "big.py"
+
+    _write(
+        api_path,
+        "from __future__ import annotations\nimport sqlite3\n\n"
+        "def run() -> int:\n    _ = sqlite3\n    return 1\n",
+    )
+    big_lines = ["from __future__ import annotations"] + [f"X_{i} = {i}" for i in range(320)]
+    _write(big_path, "\n".join(big_lines) + "\n")
+
+    assert arch_main([str(tmp_path)]) == 1
+    assert baseline_main(["--generate", str(tmp_path)]) == 0
+    assert (tmp_path / BASELINE_REL_PATH).exists()
+    assert arch_main([str(tmp_path)]) == 0
+
+    # Line-number shift in a baselined file must not break the baseline
+    _write(
+        api_path,
+        "# header 1\n# header 2\n# header 3\n" + api_path.read_text(encoding="utf-8"),
+    )
+    assert arch_main([str(tmp_path)]) == 0
+
+    # Adding a second identical violation in the same file must fail (multiset count)
+    _write(
+        api_path,
+        api_path.read_text(encoding="utf-8") + "import sqlite3 as sq2\n_ = sq2\n",
+    )
+    assert arch_main([str(tmp_path)]) == 1
+
+    # Revert second sqlite3, grow baselined big.py by 1 line -> must fail max_lines ceiling
+    _write(
+        api_path,
+        "from __future__ import annotations\nimport sqlite3\n\n"
+        "def run() -> int:\n    _ = sqlite3\n    return 1\n",
+    )
+    _write(big_path, big_path.read_text(encoding="utf-8") + "EXTRA = 1\n")
+    assert arch_main([str(tmp_path)]) == 1
+
+
+def test_h4_baseline_prune_tightens_monotonically_and_never_absorbs_new_debt(
+    tmp_path: Path,
+) -> None:
+    pkg_root = _init_minimal_valid_repo(tmp_path)
+    api_path = pkg_root / "modules" / "legacy" / "api.py"
+    big_path = pkg_root / "modules" / "legacy" / "_funcs" / "big.py"
+
+    _write(
+        api_path,
+        "from __future__ import annotations\nimport sqlite3\n\n"
+        "def run() -> int:\n    _ = sqlite3\n    return 1\n",
+    )
+    big_lines = ["from __future__ import annotations"] + [f"X_{i} = {i}" for i in range(320)]
+    _write(big_path, "\n".join(big_lines) + "\n")
+    assert baseline_main(["--generate", str(tmp_path)]) == 0
+
+    # Resolve big.py (<=300 lines), but introduce a brand-new subprocess violation
+    _write(big_path, "from __future__ import annotations\nX_0 = 0\n")
+    _write(
+        api_path,
+        "from __future__ import annotations\nimport sqlite3\nimport subprocess\n\n"
+        "def run() -> int:\n    _ = (sqlite3, subprocess)\n    return 1\n",
+    )
+    assert baseline_main(["--prune", str(tmp_path)]) == 0
+    raw = json.loads((tmp_path / BASELINE_REL_PATH).read_text(encoding="utf-8"))
+    assert raw["max_lines"] == {}
+    assert all("subprocess" not in fp for fp in raw["gates"].get("NO_DIRECT_ENV_OR_IO", {}))
+    assert arch_main([str(tmp_path)]) == 1
+
+    # Resolve all remaining violations: default mode passes with prune notice, --strict-stale fails
+    _write(
+        api_path,
+        "from __future__ import annotations\n\ndef run() -> int:\n    return 1\n",
+    )
+    assert arch_main([str(tmp_path)]) == 0
+    assert arch_main([str(tmp_path), "--strict-stale"]) == 1
+
+    # Pruning an all-clean repo deletes baseline.json completely
+    assert baseline_main(["--prune", str(tmp_path)]) == 0
+    assert not (tmp_path / BASELINE_REL_PATH).exists()
+    assert arch_main([str(tmp_path), "--strict-stale"]) == 0
+
+
+def test_h4_baseline_anti_abuse_rejects_non_baselinable_gates_and_bad_schema(
+    tmp_path: Path,
+) -> None:
+    _init_minimal_valid_repo(tmp_path)
+    valid_ids = frozenset(spec.gate_id for spec in GATE_REGISTRY)
+
+    # 1. baseline.json is always a protected path requiring human merge
+    verdict, protected = classify_changed_paths([BASELINE_REL_PATH.as_posix()])
+    assert verdict == "HUMAN_MERGE_REQUIRED"
+    assert protected == ["tests/architecture/baseline.json"]
+
+    # 2. --generate refuses if a non-baselinable gate (shadow ruff.toml) is failing
+    _write(tmp_path / "ruff.toml", "line-length = 120\n")
+    assert baseline_main(["--generate", str(tmp_path)]) == 1
+    (tmp_path / "ruff.toml").unlink()
+
+    # 3. Hand-crafting non-baselinable gates or invalid schemas in baseline.json fails Fast
+    bad_payloads: list[dict[str, object]] = [
+        {"schema_version": 2, "gates": {}, "max_lines": {}},
+        {"schema_version": 1, "gates": {}, "max_lines": {}, "extra": True},
+        {"schema_version": 1, "gates": {"UNKNOWN_GATE": {"x": 1}}, "max_lines": {}},
+        {"schema_version": 1, "gates": {}, "max_lines": {"src/demo_pkg/a.py": 300}},
+        {"schema_version": 1, "gates": {}, "max_lines": {r"src\demo_pkg\a.py": 350}},
+        {
+            "schema_version": 1,
+            "gates": {"NO_DIRECT_ENV_OR_IO": {"src/demo_pkg/a.py: err": True}},
+            "max_lines": {},
+        },
+    ]
+    for gate_id in sorted(NON_BASELINABLE_GATES):
+        bad_payloads.append(
+            {"schema_version": 1, "gates": {gate_id: {"some/path.py: err": 1}}, "max_lines": {}}
+        )
+
+    for payload in bad_payloads:
+        _write(tmp_path / BASELINE_REL_PATH, json.dumps(payload))
+        try:
+            load_baseline(tmp_path, valid_gate_ids=valid_ids)
+        except BaselineSchemaError:
+            pass
+        else:
+            raise AssertionError(f"expected BaselineSchemaError for payload: {payload}")
+        assert arch_main([str(tmp_path)]) == 1

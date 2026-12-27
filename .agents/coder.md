@@ -23,6 +23,7 @@ Invariant rules (layers, dependencies, absolute prohibitions, physical caps, cir
 ## 4. In-Flight Design Discipline & Forbidden Boundaries
 - Obey all prohibitions, physical caps (300 lines, complexity, no numbered splits or duplicate helpers), and the minimal-change principle in `AGENTS.md` §3–4.
 - Never modify `contracts/*`, `.github/*`, `AGENTS.md`, `.agents/*`, out-of-scope `src/<pkg>/apps/*`, or another module's internals (`_*`) without approval (except when explicitly assigned a Step 1 new-module contract draft slice).
+- Never add new violations to `tests/architecture/baseline.json` or re-run `baseline --generate` outside an approved Phase R0 legacy snapshot; during refactoring, only tighten `baseline.json` via `python -m tests.architecture.baseline --prune` (protected path — requires human merge).
 - Never add `# type: ignore` without an explicit justification.
 - **Pre-addition design self-check (preventing duplication, overfitting & bloat):**
   1. **No overlapping parameters:** Before adding a parameter or option flag, verify its role does not overlap with an existing parameter; if it overlaps, propose consolidation or replacement instead of addition.
