@@ -427,6 +427,15 @@ def test_issue7_merge_policy_classifies_protected_and_normal_paths() -> None:
     ]
 
 
+def test_h2_catches_print_in_modules_and_shared(tmp_path: Path) -> None:
+    pkg_root = _init_pkg(tmp_path)
+    _write(pkg_root / "modules" / "m1" / "api.py", "def run():\n    print('debug')\n")
+    _write(pkg_root / "shared" / "funcs" / "util.py", "def helper():\n    print('hi')\n")
+    issues = check_no_direct_env_or_io_in_pure_layers(tmp_path)
+    assert any("m1" in msg and "print()" in msg for msg in issues)
+    assert any("util.py" in msg and "print()" in msg for msg in issues)
+
+
 def test_catches_silent_markdown_heading_deletion_and_requires_human_merge() -> None:
     diff_text = (
         "diff --git a/ROADMAP.md b/ROADMAP.md\n"

@@ -392,7 +392,7 @@ def _inspect_env_and_io_node(
             return f"{rel}:{node.lineno}: direct os.{node.attr} access"
     if not isinstance(node, ast.Call):
         return None
-    if isinstance(node.func, ast.Name) and node.func.id in {"open", "__import__"}:
+    if isinstance(node.func, ast.Name) and node.func.id in {"open", "__import__", "print"}:
         return f"{rel}:{node.lineno}: direct {node.func.id}() call forbidden"
     if not isinstance(node.func, ast.Attribute):
         return None
