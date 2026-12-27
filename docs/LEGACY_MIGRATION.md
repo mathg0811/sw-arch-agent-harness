@@ -1,6 +1,7 @@
 # Legacy Refactoring & Operational Knowledge Preservation Guide
 
 Use this guide when migrating an existing project into this architecture or recovering a runaway/corrupted codebase.
+*(For non-Python / CI-pipeline repositories such as Jenkins Shared Libraries, non-GitHub hosts like Bitbucket/GitLab, or lightweight-model token budgets, see [`docs/POLYGLOT_CI_MIGRATION.md`](POLYGLOT_CI_MIGRATION.md).)*
 Core principle: **"Discard polluted structure, but never silently lose a single piece of hard-won operational knowledge — exception handling, retries, thresholds, logging, alerts, and safety behaviors."**
 
 ## 1. Choose a Migration Path & Phase R0 Setup
