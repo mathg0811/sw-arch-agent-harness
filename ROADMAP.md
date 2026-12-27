@@ -35,8 +35,8 @@ To avoid confusion with project milestones (`M1`, `M2`, ...) in `STATE/MILESTONE
 ## H4 — Incremental Migration Pattern for Large Legacy Repositories (`v0.3.0`, General-Purpose Template Completion) — DONE
 - **Exit Criteria:**
   - [x] Operational knowledge preservation guide (`docs/LEGACY_MIGRATION.md`) and dedicated refactoring milestone template (`STATE/_REFACTORING_MILESTONES_TEMPLATE.md`) completed in H1.11 and wired to Baseline Ratchet CLI in H4
-  - [x] Baseline Ratchet allowlist (`tests/architecture/_baseline.py`, `baseline.py`) freezing legacy violations with OS-independent fingerprints, `max_lines` ceilings, `NON_BASELINABLE_GATES` enforcement, `--generate`/`--prune`/`--strict-stale`, and `tests/architecture/baseline.json` protected-path coverage
-  - [x] Automated end-to-end ratchet & anti-abuse regression tests (`tests/architecture/test_gate_self_checks.py`) and Cold-Start Coder workflow alignment across `.agents/coder.md`, `docs/LEGACY_MIGRATION.md`, and `STATE/_REFACTORING_MILESTONES_TEMPLATE.md`
+  - [x] Baseline Ratchet allowlist (`tests/architecture/_baseline.py`, `baseline.py`) freezing legacy violations with OS-independent fingerprints, `max_lines` ceilings, `NON_BASELINABLE_GATES` enforcement (`SRC_LAYOUT_ALLOWLIST`, `TEST_INTEGRITY`, `NO_SHADOW_TOOL_CONFIGS`, `NO_UTF8_BOM`), `--generate`/`--prune`/`--strict-stale`, and `tests/architecture/baseline.json` protected-path coverage
+  - [x] Automated end-to-end ratchet, Cold-Start workflow & anti-abuse regression tests (`tests/architecture/test_gate_self_checks.py`) and Cold-Start Coder workflow alignment across `.agents/coder.md`, `.agents/reviewer.md`, `docs/LEGACY_MIGRATION.md`, and `STATE/_REFACTORING_MILESTONES_TEMPLATE.md` (Issues #17–#19)
 
 ## H3 — AI Inference Model Pipeline Contracts & Verification (`v0.4.0`, AI/Vision Specialization) — PLANNED
 - **Exit Criteria:**

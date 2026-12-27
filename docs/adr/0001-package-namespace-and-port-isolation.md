@@ -13,7 +13,7 @@
 ## 2. Decision
 1. **Single Package Namespace:** Allow only a single project package directory under `src/` (`src/<pkg>/`, template default `src/app_harness/`), containing the four layers `apps/`, `modules/`, `adapters/`, and `shared/`.
 2. **Full Adapter Independence + Structural `Protocol`:** Maintain the bidirectional `modules <-> adapters` import ban. Adapters return their own named output DTOs (`@dataclass`), and modules declare structural `Protocol`s in `_ports.py` to avoid anonymous tuples.
-3. **Bloat & Duplication Brake Combination:** Omit a hard 1,000-line module total cap; instead enforce **300-line single-file cap + function complexity/statement caps (`C901`, `PLR0912`, `PLR0913`, `PLR0915`) + numbered split filename bans (`part_0`, etc.) + duplicate helper detection**.
+3. **Bloat & Duplication Brake Combination:** Omit a hard 1,000-line module total cap; instead enforce **500-line single-file cap under `src/`** (amended from 300 lines in `v0.3.0` to give strict-typed adapters and structured logging practical breathing room while still halting 1,000-line runaway files) **+ function complexity/statement caps (`C901`, `PLR0912`, `PLR0913`, `PLR0915`) + numbered split filename bans (`part_0`, etc.) + duplicate helper detection**.
 4. **Solo-Repo Governance:** For the single-maintainer baseline, rely on a **`main` branch protection ruleset (block direct pushes + require PR + require all CI layers)** rather than `.github/CODEOWNERS`.
 
 ## 3. Alternatives Rejected

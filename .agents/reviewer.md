@@ -10,11 +10,9 @@ Rather than maintaining a separate Auditor role, **a single Reviewer role operat
 
 ## Mode A: Pre/Post-Change Diff Review (PR / Work-Slice Verification)
 
-### Mandatory Invocation Triggers (Required if the diff touches any of the following)
-- `contracts/**`, `tests/contracts/**`, `tests/architecture/**`, `pyproject.toml`, `.github/**`, `AGENTS.md`, `.agents/**`
-- `src/*/adapters/**`, `src/*/shared/**`, `src/*/apps/**`
-- Any signature, endpoint, or error-type change in a module's public entry point (`api.py` / `__init__.py`)
-- Changes to `src/*/modules/**/_funcs/**`, `tests/unit/**`, or `tests/integration/**` exceeding **+150 diff lines or 5+ files**, or immediately before tripping the circuit breaker (3 failures)
+### Mandatory Invocation Triggers
+- **Always required before any agent-merged PR** — MUST run in a **separate, fresh read-only context** (the Coder MUST NEVER self-approve its own change).
+- **Also required** whenever a diff touches protected paths (`tests/architecture/check_merge_policy.py`), `src/*/adapters/**`, `src/*/shared/**`, `src/*/apps/**`, a module's public entry point (`api.py` / `__init__.py`), exceeds **+150 diff lines or 5+ files** in `_funcs/` or tests, or approaches the circuit breaker (3 consecutive failures).
 
 ### Inputs & Verdict Criteria
 - **Inputs:** `git diff`, full contents of modified files, **Coder's declared allowed paths (4-line declaration or PR body)**, target `contracts/<module>.md`, `docs/ARCHITECTURE.md`, `STATE/HANDOFF.md`, and raw final gate outputs.
@@ -45,15 +43,15 @@ Rather than maintaining a separate Auditor role, **a single Reviewer role operat
 ### Execution Order Lock (Stage 0 -> Top-Down 3 Phases)
 - **Stage 0 (Runaway recovery pre-check):** Compare against `git log` / last known good tag to verify whether `contracts/*` themselves were corrupted. If corruption is widespread, recommend **`git revert` / rollback to the last known good commit and clean re-implementation** rather than piecemeal patching.
 - **Top-Down 3-Phase Lock for Large Legacy Refactoring (paired with `docs/LEGACY_MIGRATION.md` and `STATE/_REFACTORING_MILESTONES_TEMPLATE.md` — Coder executes milestones while Reviewer Mode B audits each Phase):**
-  - **Phase R1 — Macro Flow, Module Boundary Map & Operational Knowledge Inventory (NO micro code edits):** Intentionally ignore 300-line violations, duplicate helpers, and minor parameter cleanup; verify completeness of **(1) app entry points and end-to-end sequence flow, (2) 3–7 independent module candidates and adapter separation points, and (3) classification of legacy operational knowledge (exceptions, retries, thresholds, safety behaviors, logs, alerts) as `keep/change/delete/unknown`** (block arbitrary deletion of `unknown` items).
-  - **Phase R2 — Characterization Tests & Contract Lock One Core Module at a Time (Strangler Fig):** Audit alignment between characterization tests and `contracts/<m>.md` incorporating all `keep` operational knowledge.
-  - **Phase R3 — Micro Cleanup Only Inside Contract-Locked Modules:** Audit `_funcs/` separation, shared function promotion, and 300-line/complexity/parameter cleanup strictly within approved modules.
+  - **Phase R1 — Macro Flow, Module Boundary Map & Operational Knowledge Inventory (NO micro code edits):** Intentionally ignore 500-line violations, duplicate helpers, and minor parameter cleanup; verify completeness of **(1) app entry points and end-to-end sequence flow, (2) 3–7 independent module candidates and adapter separation points, and (3) `STATE/LEGACY_INVENTORY.md` classification of legacy operational knowledge (exceptions, retries, thresholds, safety behaviors, logs, alerts) as `keep/change/delete/unknown`** (block arbitrary deletion of `unknown` items).
+  - **Phase R2 — Characterization Tests & Contract Lock One Core Module at a Time (Strangler Fig):** Audit alignment between `contracts/<m>.md`, the thin delegating `api.py` facade, and characterization tests in `tests/contracts/test_<m>_contract.py` incorporating all `keep` operational knowledge.
+  - **Phase R3 — Micro Cleanup Only Inside Contract-Locked Modules:** Audit `_funcs/` separation, shared function promotion, removal of temporary `pyproject.toml` overrides, and 500-line/complexity/parameter cleanup strictly within approved modules.
 
 ### Diagnostic Checklist (Phase R3 or Target-Level Audit)
 1. **Contract <-> implementation drift:** Mismatches between `contracts/<module>.md` and `src/<pkg>/modules/<module>/api.py` / `__init__.py` (signatures, endpoints, errors).
 2. **Semantically overlapping parameters & dead interfaces:** Even when contract and code match, clusters of overlapping or combination-dependent parameters/flags or dead endpoints -> propose consolidation into a single type or deprecation.
 3. **Scenario-overfitting pairs:** Hardcoded single-case exception branches paired with dedicated tests that exist only to defend those branches -> propose absorption into general invariants or extraction to caller preprocessing *(Note: behaviors explicitly documented as operationally mandatory in `contracts/<m>.md` or `docs/adr/` MUST NOT be misclassified as overfitting or proposed for removal)*.
-4. **Flow bloat (`b-2` steps, Zero-Base Review):** Cross-check `flow.py` against `docs/ARCHITECTURE.md` §1 (original app purpose) and §3 (key runtime flow) to identify patched-in intermediate stages or pure pass-through modules -> propose merging or removal.
+4. **Unnecessary intermediate patching steps (Zero-Base Review):** Cross-check `flow.py` against `docs/ARCHITECTURE.md` §1 (original app purpose) and §3 (key runtime flow) to identify patched-in intermediate stages or pure pass-through modules -> propose merging or removal.
 5. **Duplicated shared logic & boundary erosion:** Duplicated operations across `modules/*/_funcs/` (candidates for `shared/funcs/`), renamed copy-paste code, module bloat, and leaked adapter/I/O logic.
 
 ### Return Format (Mode B — Always Wait for Human Decision After Proposal)

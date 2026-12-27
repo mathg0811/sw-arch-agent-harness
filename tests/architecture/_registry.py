@@ -68,8 +68,8 @@ GATE_REGISTRY: tuple[GateSpec, ...] = (
         gate_id="NO_DIRECT_ENV_OR_IO",
         check=check_no_direct_env_or_io_in_pure_layers,
         remediation=(
-            "Inject env/config from apps/, isolate external I/O and dynamic execution "
-            "(importlib/os.system) in adapters/, and remove print() from modules/ and shared/."
+            "Inject env/config only from apps/, keep external I/O out of modules/, shared/, "
+            "and apps/*/flow.py, and remove print() from modules/ and shared/."
         ),
     ),
     GateSpec(
@@ -100,7 +100,8 @@ GATE_REGISTRY: tuple[GateSpec, ...] = (
         gate_id="BLOAT_AND_SPLIT_NAME_BRAKE",
         check=check_source_line_budget_and_split_names,
         remediation=(
-            "Keep single files <= 300 lines and remove part_0/consecutive numbered split filenames."
+            "Keep single files under src/ <= 500 lines and remove part_0/consecutive "
+            "numbered split filenames."
         ),
     ),
     GateSpec(
@@ -122,7 +123,7 @@ GATE_REGISTRY: tuple[GateSpec, ...] = (
     GateSpec(
         gate_id="NO_UTF8_BOM",
         check=check_no_utf8_bom,
-        remediation="Save all text files as UTF-8 without BOM.",
+        remediation="Save all text files as valid UTF-8 without BOM.",
     ),
 )
 

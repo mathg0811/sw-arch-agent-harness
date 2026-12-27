@@ -21,6 +21,15 @@ def _collect_all_violations(repo_root: Path) -> dict[str, list[str]]:
 
 
 def _cmd_generate(repo_root: Path) -> int:
+    baseline_path = repo_root / BASELINE_REL_PATH
+    if baseline_path.exists():
+        print(
+            f"[BASELINE GENERATE REFUSED] {BASELINE_REL_PATH} already exists. "
+            "Use --prune to tighten debt, or delete it first with human approval.",
+            file=sys.stderr,
+        )
+        return 1
+
     violations_by_gate = _collect_all_violations(repo_root)
     blocked = [
         f"{gate_id}: {len(items)} violation(s)"

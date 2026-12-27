@@ -21,14 +21,14 @@ Invariant rules (layers, dependencies, absolute prohibitions, physical caps, cir
    - Implement `src/<pkg>/modules/<module>/{__init__.py, api.py, _ports.py, _funcs/}` and `tests/contracts/test_<module>_contract.py`, then register the module in `docs/ARCHITECTURE.md`.
 
 ## 4. In-Flight Design Discipline & Forbidden Boundaries
-- Obey all prohibitions, physical caps (300 lines, complexity, no numbered splits or duplicate helpers), and the minimal-change principle in `AGENTS.md` §3–4.
-- Never modify `contracts/*`, `.github/*`, `AGENTS.md`, `.agents/*`, out-of-scope `src/<pkg>/apps/*`, or another module's internals (`_*`) without approval (except when explicitly assigned a Step 1 new-module contract draft slice).
-- Never add new violations to `tests/architecture/baseline.json` or re-run `baseline --generate` outside an approved Phase R0 legacy snapshot; during refactoring, only tighten `baseline.json` via `python -m tests.architecture.baseline --prune` (protected path — requires human merge).
+- Obey all prohibitions, physical caps (500 lines under `src/`, complexity, no numbered splits or duplicate helpers), and minimal-change rules in `AGENTS.md` §3–4.
+- Never modify protected paths (`tests/architecture/check_merge_policy.py`), out-of-scope `src/<pkg>/apps/*`, or another module's internals (`_*`) without approval (except an explicitly assigned Step 1 contract draft slice).
+- Never add new violations to `tests/architecture/baseline.json` or re-run `baseline --generate` once a baseline exists; during refactoring, only tighten via `python -m tests.architecture.baseline --prune` (protected path — requires human merge).
 - Never add `# type: ignore` without an explicit justification.
 - **Pre-addition design self-check (preventing duplication, overfitting & bloat):**
   1. **No overlapping parameters:** Before adding a parameter or option flag, verify its role does not overlap with an existing parameter; if it overlaps, propose consolidation or replacement instead of addition.
   2. **No scenario overfitting:** Do not accumulate hardcoded exception branches paired with single-case tests built solely to guard those branches. If a special case cannot be solved via general invariants, report first whether it belongs in caller/app preprocessing.
-  3. **Guard against flow bloat (`b-2` steps):** Before inserting an intermediate patching step into `flow.py`, check whether you are masking a defect in an upstream or downstream module from the outside.
+  3. **Guard against unnecessary intermediate patching steps:** Before inserting an intermediate transformation or compensation step into `flow.py`, check whether you are masking a defect in an upstream or downstream module from the outside.
 - **Impact propagation on approved contract changes (Atomic PR):** When a contract change is unavoidable during development or debugging, search and list every call site (`apps/`, other `modules/`, `tests/{contracts,integration,system}/`) first, and update the contract, implementation, call sites, and integration tests **together in a single PR**.
 
 ## 5. Physical Caps · Circuit Breaker · Session Transitions
@@ -40,7 +40,7 @@ Invariant rules (layers, dependencies, absolute prohibitions, physical caps, cir
 - **Signal-based session transitions:** Keep the same session while work progresses normally. Update `STATE/HANDOFF.md` and start a fresh session only when switching to a completely different module boundary, when the circuit breaker trips / Reviewer returns `BLOCK`, or when adherence to prior rules begins to degrade.
 
 ## 6. Definition of Done (Aligned with `.github/workflows/ci.yml`)
-All local gates below MUST exit with code 0, and every PR MUST complete the `.github/pull_request_template.md` checklist. Whenever markdown documents are edited, inspect the `removed-doc-heading` output from `check_merge_policy` to verify no section was dropped unintentionally. Merge eligibility MUST be checked mechanically via `uv run python -m tests.architecture.check_merge_policy --base origin/main`: request human merge approval whenever `HUMAN_MERGE_REQUIRED` is reported, and allow agent merge ONLY when `AUTO_MERGE_ELIGIBLE` + all CI layers PASS + `Reviewer Mode A` returns `PASS` (`ADR-0003`).
+All local gates below MUST exit with code 0, and every PR MUST complete the `.github/pull_request_template.md` checklist (including declared allowed paths and contract approval evidence when applicable). Whenever markdown documents are edited, inspect `removed-doc-heading` output from `check_merge_policy` to verify no section was dropped unintentionally. Run `uv run python -m tests.architecture.check_merge_policy --base origin/main` **after committing on a clean working tree**: request human merge approval whenever `HUMAN_MERGE_REQUIRED` is reported, and allow agent merge ONLY when `AUTO_MERGE_ELIGIBLE` + all CI layers PASS + **`Reviewer Mode A` returns `PASS` in a separate read-only context (never self-approved by the Coder)** (`ADR-0003`).
 1. `uv run python -m tests.architecture`
 2. `uv run python -m tests.architecture.check_merge_policy --base origin/main`
 3. `uv run ruff check src tests`
@@ -57,7 +57,7 @@ All local gates below MUST exit with code 0, and every PR MUST complete the `.gi
 - **Two-way triage on CI failure:**
   1. **Implementation or environment error within allowed paths** (lint, typing, Linux/Python version differences, etc.): inspect logs, fix, and push again (hard cap: **max 3 attempts** for the same/similar failure).
   2. **Failure requiring changes to contracts, gates, or protected paths:** Do NOT retry; **stop immediately and report**.
-- **On CI pass:** If `check_merge_policy` reports `AUTO_MERGE_ELIGIBLE` and `Reviewer Mode A` is `PASS`, the PR may be merged; if `HUMAN_MERGE_REQUIRED` (protected paths or `removed-doc-heading`), request human review and merge.
+- **On CI pass:** If `check_merge_policy` reports `AUTO_MERGE_ELIGIBLE` (clean committed tree) and a **separate read-only `Reviewer Mode A`** returns `PASS`, the PR may be merged; if `HUMAN_MERGE_REQUIRED` (or no separate Mode A review was performed), request human review and merge.
 
 ## 8. Report Format (On Completion or Stop)
 - **Changed files:** (`path` — 1-line summary)

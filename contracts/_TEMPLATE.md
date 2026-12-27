@@ -6,7 +6,7 @@
 - **Path:** `src/<pkg>/modules/<module_name>/` (public entry point: `api.py`)
 - **Version:** `v1.0.0` (shared conventions: `contracts/_shared.md`)
 - **Contract Tests:** `tests/contracts/test_<module_name>_contract.py`
-- **Owner / Approver:** `@mathg0811`
+- **Owner / Approver:** `@<owner>`
 
 ## 0. Machine-Verified Specification (`contract-spec`)
 ```json

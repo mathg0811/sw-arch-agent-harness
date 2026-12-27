@@ -13,6 +13,7 @@ from tests.architecture._baseline import (
     load_baseline,
 )
 from tests.architecture._checks import (
+    MAX_SRC_FILE_LINES,
     check_layer_boundaries,
     check_no_direct_env_or_io_in_pure_layers,
     check_no_duplicate_helper_functions,
@@ -20,6 +21,7 @@ from tests.architecture._checks import (
     check_no_private_module_imports,
     check_no_shadow_tool_configs,
     check_no_silent_except_or_noqa_bypass,
+    check_no_utf8_bom,
     check_source_line_budget_and_split_names,
     check_src_layout_allowlist,
 )
@@ -116,7 +118,14 @@ def test_a2_validates_shared_dataclass_in_shared_types(tmp_path: Path) -> None:
         "version": "1.0.0",
         "exports": ["run_m1"],
         "dataclasses": {"SharedFrame": ["width_px", "height_px"]},
-        "functions": {"run_m1": {"params": ["frame"], "defaults": {}, "returns": "SharedFrame"}},
+        "functions": {
+            "run_m1": {
+                "params": ["frame"],
+                "param_types": {"frame": "SharedFrame"},
+                "defaults": {},
+                "returns": "SharedFrame",
+            }
+        },
         "errors": ["InvalidInputError"],
     }
     _write(tmp_path / "contracts" / "m1.md", f"# m1\n```json\n{json.dumps(spec)}\n```\n")
@@ -133,7 +142,7 @@ def test_a2_validates_shared_dataclass_in_shared_types(tmp_path: Path) -> None:
     _write(pkg_root / "modules" / "m1" / "__init__.py", "__all__ = ['run_m1']\n")
     _write(
         pkg_root / "modules" / "m1" / "api.py",
-        "def run_m1(frame) -> SharedFrame:\n    return frame\n",
+        "def run_m1(frame: SharedFrame) -> SharedFrame:\n    return frame\n",
     )
     _write(
         tmp_path / "tests" / "contracts" / "test_m1_contract.py",
@@ -554,7 +563,14 @@ def _init_minimal_valid_repo(tmp_path: Path) -> Path:
                 "module": "legacy",
                 "version": "1.0.0",
                 "exports": ["run"],
-                "functions": {"run": {"params": [], "defaults": {}, "returns": "int"}},
+                "functions": {
+                    "run": {
+                        "params": [],
+                        "param_types": {},
+                        "defaults": {},
+                        "returns": "int",
+                    }
+                },
                 "errors": [],
             }
         )
@@ -578,7 +594,9 @@ def test_h4_baseline_ratchet_freezes_legacy_and_blocks_new_violations(tmp_path: 
         "from __future__ import annotations\nimport sqlite3\n\n"
         "def run() -> int:\n    _ = sqlite3\n    return 1\n",
     )
-    big_lines = ["from __future__ import annotations"] + [f"X_{i} = {i}" for i in range(320)]
+    big_lines = ["from __future__ import annotations"] + [
+        f"X_{i} = {i}" for i in range(MAX_SRC_FILE_LINES + 20)
+    ]
     _write(big_path, "\n".join(big_lines) + "\n")
 
     assert arch_main([str(tmp_path)]) == 1
@@ -622,11 +640,13 @@ def test_h4_baseline_prune_tightens_monotonically_and_never_absorbs_new_debt(
         "from __future__ import annotations\nimport sqlite3\n\n"
         "def run() -> int:\n    _ = sqlite3\n    return 1\n",
     )
-    big_lines = ["from __future__ import annotations"] + [f"X_{i} = {i}" for i in range(320)]
+    big_lines = ["from __future__ import annotations"] + [
+        f"X_{i} = {i}" for i in range(MAX_SRC_FILE_LINES + 20)
+    ]
     _write(big_path, "\n".join(big_lines) + "\n")
     assert baseline_main(["--generate", str(tmp_path)]) == 0
 
-    # Resolve big.py (<=300 lines), but introduce a brand-new subprocess violation
+    # Resolve big.py (<= MAX_SRC_FILE_LINES), but introduce a brand-new subprocess violation
     _write(big_path, "from __future__ import annotations\nX_0 = 0\n")
     _write(
         api_path,
@@ -674,8 +694,12 @@ def test_h4_baseline_anti_abuse_rejects_non_baselinable_gates_and_bad_schema(
         {"schema_version": 2, "gates": {}, "max_lines": {}},
         {"schema_version": 1, "gates": {}, "max_lines": {}, "extra": True},
         {"schema_version": 1, "gates": {"UNKNOWN_GATE": {"x": 1}}, "max_lines": {}},
-        {"schema_version": 1, "gates": {}, "max_lines": {"src/demo_pkg/a.py": 300}},
-        {"schema_version": 1, "gates": {}, "max_lines": {r"src\demo_pkg\a.py": 350}},
+        {"schema_version": 1, "gates": {}, "max_lines": {"src/demo_pkg/a.py": MAX_SRC_FILE_LINES}},
+        {
+            "schema_version": 1,
+            "gates": {},
+            "max_lines": {r"src\demo_pkg\a.py": MAX_SRC_FILE_LINES + 50},
+        },
         {
             "schema_version": 1,
             "gates": {"NO_DIRECT_ENV_OR_IO": {"src/demo_pkg/a.py: err": True}},
@@ -696,3 +720,135 @@ def test_h4_baseline_anti_abuse_rejects_non_baselinable_gates_and_bad_schema(
         else:
             raise AssertionError(f"expected BaselineSchemaError for payload: {payload}")
         assert arch_main([str(tmp_path)]) == 1
+
+
+# --- Issues #17, #18, #19: Cold-Start hardening regression tests ---
+
+
+def test_issue17_blocks_sibling_pkg_baseline_second_generate_and_cp949(tmp_path: Path) -> None:
+    pkg_root = _init_minimal_valid_repo(tmp_path)
+
+    # 1. Sibling legacy package triggers SRC_LAYOUT_ALLOWLIST (non-baselinable)
+    _write(tmp_path / "src" / "legacy_shop" / "core.py", "X = 1\n")
+    assert baseline_main(["--generate", str(tmp_path)]) == 1
+    (tmp_path / "src" / "legacy_shop" / "core.py").unlink()
+    (tmp_path / "src" / "legacy_shop").rmdir()
+
+    # 2. Second --generate refused; reduced max_lines triggers stale notice; deleting split file ok
+    funcs_dir = pkg_root / "modules" / "legacy" / "_funcs"
+    big_path = funcs_dir / "big.py"
+    big_lines_80 = ["from __future__ import annotations"] + [
+        f"X_{i} = {i}" for i in range(MAX_SRC_FILE_LINES + 80)
+    ]
+    _write(big_path, "\n".join(big_lines_80) + "\n")
+    for i in range(4):
+        _write(funcs_dir / f"handler_{i}.py", f"VAL_{i} = {i}\n")
+
+    assert baseline_main(["--generate", str(tmp_path)]) == 0
+    assert baseline_main(["--generate", str(tmp_path)]) == 1
+    assert arch_main([str(tmp_path)]) == 0
+
+    # Delete one numbered split file (handler_3.py) -> fingerprint stays stable
+    (funcs_dir / "handler_3.py").unlink()
+    assert arch_main([str(tmp_path)]) == 0
+
+    # Shrink big.py (still > MAX_SRC_FILE_LINES) -> default passes, --strict-stale flags reduction
+    big_lines_20 = ["from __future__ import annotations"] + [
+        f"X_{i} = {i}" for i in range(MAX_SRC_FILE_LINES + 20)
+    ]
+    _write(big_path, "\n".join(big_lines_20) + "\n")
+    assert arch_main([str(tmp_path)]) == 0
+    assert arch_main([str(tmp_path), "--strict-stale"]) == 1
+    assert baseline_main(["--prune", str(tmp_path)]) == 0
+    assert arch_main([str(tmp_path), "--strict-stale"]) == 0
+
+    # 3. Non-UTF-8 (CP949) file reports path cleanly instead of crashing with UnicodeDecodeError
+    cp949_path = funcs_dir / "cp949_legacy.py"
+    cp949_path.write_bytes(b"# \xc7\xd1\xb1\xdb\nX = 1\n")
+    bom_issues = check_no_utf8_bom(tmp_path)
+    assert any("cp949_legacy.py" in msg and "UTF-8" in msg for msg in bom_issues)
+    assert arch_main([str(tmp_path)]) == 1
+
+
+def test_issue18_merge_policy_dirty_or_empty_never_auto_eligible() -> None:
+    verdict_empty, _ = classify_changed_paths([])
+    assert verdict_empty == "NO_CHANGES_NOT_ELIGIBLE"
+
+    verdict_dirty, _ = classify_changed_paths(
+        ["src/app_harness/modules/sample_module/_funcs/validation.py"],
+        has_uncommitted_changes=True,
+    )
+    assert verdict_dirty == "NOT_ELIGIBLE_UNCOMMITTED_CHANGES"
+
+
+def test_issue18_catches_adapter_env_and_flow_io_and_ignores_stale_pycache(tmp_path: Path) -> None:
+    pkg_root = _init_minimal_valid_repo(tmp_path)
+    _write(pkg_root / "adapters" / "__init__.py", "from __future__ import annotations\n")
+    _write(
+        pkg_root / "adapters" / "db" / "adapter.py",
+        "import os\nURL = os.environ.get('DB_URL')\n",
+    )
+    _write(pkg_root / "apps" / "__init__.py", "from __future__ import annotations\n")
+    _write(
+        pkg_root / "apps" / "demo" / "flow.py",
+        "import sqlite3\ndef run():\n    open('x.txt', 'w')\n    return sqlite3\n",
+    )
+    _write(
+        pkg_root / "apps" / "demo" / "config.py",
+        "from pathlib import Path\ndef load(p: Path) -> str:\n    return p.read_text()\n",
+    )
+    issues = check_no_direct_env_or_io_in_pure_layers(tmp_path)
+    assert any("adapters" in msg and "os.environ" in msg for msg in issues)
+    assert any("flow.py" in msg and "sqlite3" in msg for msg in issues)
+    assert any("flow.py" in msg and "open()" in msg for msg in issues)
+    assert not any("config.py" in msg for msg in issues)
+
+    # Stale __pycache__-only directory under modules/ must not trigger layout/contract failures
+    stale_cache = pkg_root / "modules" / "old_branch_mod" / "__pycache__"
+    stale_cache.mkdir(parents=True)
+    (stale_cache / "api.cpython-312.pyc").write_bytes(b"0000")
+    assert check_src_layout_allowlist(tmp_path) == []
+    assert check_contract_spec_alignment(tmp_path) == []
+
+
+def test_issue19_allows_pure_stdlib_and_verifies_contract_metadata(tmp_path: Path) -> None:
+    pkg_root = _init_minimal_valid_repo(tmp_path)
+    _write(
+        pkg_root / "modules" / "legacy" / "api.py",
+        (
+            "from __future__ import annotations\n"
+            "from http import HTTPStatus\n"
+            "from urllib.parse import quote\n\n"
+            "def run() -> int:\n"
+            "    _ = (HTTPStatus.OK, quote('a b'))\n"
+            "    return 1\n"
+        ),
+    )
+    assert check_no_direct_env_or_io_in_pure_layers(tmp_path) == []
+
+    # Network submodules under urllib/http remain blocked
+    _write(
+        pkg_root / "modules" / "legacy" / "_funcs" / "net.py",
+        "import urllib.request\nimport http.client\n_ = (urllib.request, http.client)\n",
+    )
+    net_issues = check_no_direct_env_or_io_in_pure_layers(tmp_path)
+    assert any("urllib.request" in msg for msg in net_issues)
+    assert any("http.client" in msg for msg in net_issues)
+
+    # Bad version, unknown error, and missing param_types in contract-spec are caught
+    _write(pkg_root / "shared" / "errors.py", "class InvalidInputError(Exception):\n    pass\n")
+    bad_spec = {
+        "module": "legacy",
+        "version": "v1",
+        "exports": ["run"],
+        "functions": {"run": {"params": [], "defaults": {}, "returns": "int"}},
+        "errors": ["MadeUpError"],
+    }
+    _write(
+        tmp_path / "contracts" / "legacy.md",
+        f"# legacy\n```json\n{json.dumps(bad_spec)}\n```\n",
+    )
+    meta_issues = check_contract_spec_alignment(tmp_path)
+    assert any("SemVer" in msg for msg in meta_issues)
+    assert any("MadeUpError" in msg for msg in meta_issues)
+    assert any("param_types" in msg for msg in meta_issues)
