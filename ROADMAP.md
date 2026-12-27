@@ -10,7 +10,7 @@ To avoid confusion with project milestones (`M1`, `M2`, ...) in `STATE/MILESTONE
 | **H1** | 3-tier architecture + flat contracts + 5 test layers + standalone architecture gates + Reviewer Mode A/B + Pre-Mortem hardening + Dry-Run guide + tiered merge policy + legacy operational knowledge preservation baseline (`ADR-0001`~`0003`) | `v0.1.6` | **DONE** | 2026-12-26 | `v0.1.0` + PR #1, #3, #4, #5, #6, #9, #10 |
 | **H2** | Runtime & operational architecture baseline (`AppConfig` Fail-Fast loading/validation, lightweight structured JSON logging default option, `print()` ban in `modules`/`shared`, level-scoped `Reviewer Mode B`) | `v0.2.0` | **DONE** | 2026-12-27 | PR #11 |
 | **H4** | Incremental migration pattern for large legacy repositories (Baseline Ratchet allowlist + `baseline.json` protected-path anti-abuse guard, practical `Reviewer Mode B` recovery verification) — completes the general-purpose template | `v0.3.0` | **PLANNED** | — | — |
-| **H3** | AI inference model pipeline contracts, adapter isolation & verification strategy (tensor/version schemas, nondeterminism, tolerances, model hash pinning, latency/VRAM budgets) — AI/Vision specialization | `v0.4.0` | **PLANNED** | — | — |
+| **H3** | AI inference model pipeline contracts, adapter isolation & verification strategy (tensor/version schemas, nondeterminism, tolerances, model hash pinning, latency/memory budgets) — AI/Vision specialization | `v0.4.0` | **PLANNED** | — | — |
 
 ---
 

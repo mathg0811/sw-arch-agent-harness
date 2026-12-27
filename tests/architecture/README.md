@@ -24,7 +24,7 @@ This directory contains **Architecture Fitness Functions** that use Python `ast`
 
 ## Known Boundaries of Static Gates (Owned by Reviewer Mode A)
 To avoid high false-positive rates and excessive maintenance overhead, the items below are explicitly owned by **Reviewer Mode A and human PR review** rather than brittle AST checks (see `docs/adr/0002-architecture-gate-scope-and-false-positive-boundaries.md`):
-- Subtle loosening of numerical tolerances (`atol`/`rtol`)
+- Loosening of numerical tolerances (`atol`/`rtol`)
 - Hollow or tautological assertion tests
 - `hold-last` workarounds hidden inside narrow exception types (`except ValueError:`)
 - Copy-pasted helper code with renamed functions and minor syntactic edits

@@ -2,6 +2,11 @@
 
 A Contract-First, 3-Tier Software Architecture (`App > Module > Function`) and AI Agent Governance Harness template.
 
+## Why This Harness Exists
+Over long coding sessions, AI coding agents suffer from context drift, confirmation bias, and silent structural erosion: leaking I/O or environment reads into domain logic, duplicating utilities across modules, adding ad-hoc fallback branches, loosening tests, or quietly bypassing broken checks. Prose instructions alone degrade as conversations grow.
+
+This harness moves core architectural boundaries out of prose into **adversarially hardened mechanical gates** (iterative red-team bypass testing shaped the standalone AST runner, `conftest.py` hook allowlist, `contract-spec` signature/type verification, zero-skip CI wrapper, and tiered merge policy) while reserving human review for contracts, ADRs, and protected governance paths.
+
 ## Core Philosophy
 - **Single Package Namespace + 3-Tier Architecture (`src/<pkg>/`, default `src/app_harness/`):**
   - `apps/<app>/` — Requirement fulfillment, environment variable & config injection, adapter assembly (`main.py`), and module orchestration (`flow.py`)

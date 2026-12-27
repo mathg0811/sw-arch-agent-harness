@@ -4,34 +4,6 @@ import json
 import logging
 from datetime import UTC, datetime
 
-_RESERVED_RECORD_FIELDS = frozenset(
-    {
-        "args",
-        "asctime",
-        "created",
-        "exc_info",
-        "exc_text",
-        "filename",
-        "funcName",
-        "levelname",
-        "levelno",
-        "lineno",
-        "module",
-        "msecs",
-        "message",
-        "msg",
-        "name",
-        "pathname",
-        "process",
-        "processName",
-        "relativeCreated",
-        "stack_info",
-        "taskName",
-        "thread",
-        "threadName",
-    }
-)
-
 
 class StructuredJsonFormatter(logging.Formatter):
     """Zero-dependency JSON log formatter (replaceable with structlog/OpenTelemetry)."""
@@ -44,10 +16,13 @@ class StructuredJsonFormatter(logging.Formatter):
             "event": record.getMessage(),
         }
         extra = getattr(record, "structured_fields", None)
-        if isinstance(extra, dict):
-            for key, value in extra.items():
-                if key not in _RESERVED_RECORD_FIELDS:
-                    payload[key] = value
+        if isinstance(extra, dict) and extra:
+            payload["fields"] = dict(extra)
+        if record.exc_info:
+            exc_type = record.exc_info[0]
+            if exc_type is not None:
+                payload["exc_type"] = exc_type.__name__
+            payload["exc_info"] = self.formatException(record.exc_info)
         return json.dumps(payload, ensure_ascii=False, default=str)
 
 
@@ -74,6 +49,7 @@ def log_event(
     logger: logging.Logger,
     level: int,
     event: str,
+    /,
     **fields: object,
 ) -> None:
     """Emit a structured log record with explicit key-value context fields."""
