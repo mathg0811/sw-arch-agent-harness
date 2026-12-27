@@ -6,7 +6,7 @@ Core principle: **"Discard polluted structure, but never silently lose a single 
 ## 1. Choose a Migration Path & Phase R0 Setup
 1. **Path A — In-Place Modernization:** When the app's end-to-end runtime flow can still be clearly explained.
    - **Concrete Phase R0 sequence (so CI passes on day 1 without micro edits):**
-     1. Place legacy packages inside the single project package under `src/<pkg>/modules/<legacy_mod>/` (never as a second sibling package under `src/` or at the repository root).
+     1. Place legacy packages inside the single project package under `src/<pkg>/{apps,modules,adapters,shared}/` (or under `src/<pkg>/modules/<legacy_mod>/`; never as a second sibling package under `src/` or at the repository root). If relocating legacy packages breaks imports in external scripts or sibling workspace packages, request human approval to mechanically update only their import paths (zero logic changes) and verify all affected test suites pass.
      2. Add temporary, per-module `[[tool.mypy.overrides]]` (`ignore_errors = true`) and `[tool.ruff.lint.per-file-ignores]` entries in `pyproject.toml` strictly scoped to the legacy module paths (to be deleted per module in Phase R3).
      3. Fix any non-baselinable violations (`SRC_LAYOUT_ALLOWLIST`, `TEST_INTEGRITY`, `NO_SHADOW_TOOL_CONFIGS`, `NO_UTF8_BOM`), then run `uv run python -m tests.architecture.baseline --generate` once to snapshot pre-existing architecture debt into `tests/architecture/baseline.json`.
      4. Open the R0 PR for human approval (`pyproject.toml` and `tests/architecture/baseline.json` are protected paths).
@@ -33,3 +33,44 @@ Before moving or simplifying any module, write `STATE/LEGACY_INVENTORY.md` catal
   1. **Contract approval:** Does the contract reflect real domain requirements?
   2. **Resolving `unknown` items:** Is this undocumented field operational experience?
   3. **Milestone verification:** Does it behave properly in the real target environment and match project direction?
+
+## 4. Copy-Paste Kickoff Prompts (Any Legacy Repository)
+
+Use these two standalone prompts when onboarding an existing repository in a fresh agent session (replace `<placeholders>` before sending).
+
+### Prompt 1 — Read-Only Phase R0/R1 Diagnosis (Run First; Zero File Edits)
+```text
+Audit this repository in READ-ONLY mode using the Phase R0/R1 legacy refactoring criteria from `sw-arch-agent-harness` (`docs/LEGACY_MIGRATION.md` at `<harness_path>`).
+Do NOT modify, commit, or push any file in this repository (run any verification only in a disposable copy outside the workspace).
+
+Deliver a concise report with exact `file:line` evidence covering:
+1. Codebase inventory: file/line counts, key entry points, existing test status, and external SDK/I/O/env coupling points.
+2. Macro runtime flow, 3–7 independent module candidates, and adapter/app/shared layer separation points (`docs/ARCHITECTURE.md` draft).
+3. Operational Knowledge Inventory draft (`file:line | behavior | evidence | keep/change/delete/unknown`):
+   - Include hidden exception handling, retries, thresholds, safety behaviors (`hold-last`), logging, and alerts.
+   - Group every entry without clear rationale under `unknown` as explicit questions for a human.
+4. Recommended migration path — Path A (In-Place + Baseline Ratchet) vs. Path B (Clean-Room) — plus R0 blockers (`TEST_INTEGRITY`, monorepo imports, Python version) and 1 recommended pilot module.
+```
+
+### Prompt 2 — Phase R0 Harness Adoption + R1 Docs PR (Run After Reviewing Prompt 1)
+```text
+You are the Coder agent onboarding this repository onto `sw-arch-agent-harness` (reference copy at `<harness_path>`).
+Write all repository artifacts in concise, accurate technical English per `AGENTS.md` §5, and summarize decisions/status in the user's language in chat.
+
+[Pre-Approved Human Decisions]
+- Base branch: `<base_branch>` (create feature branch `chore/r0-adopt-arch-harness` from `<base_branch>` and target PR to `<base_branch>`; NEVER push to or merge into `<base_branch>`/`main`).
+- Execution mode: **Mode 1 (Implement-Only, no polling)** — finish R0 + R1 docs, open PR, watch CI, report, and stop cleanly.
+- Migration path: **Path A (In-Place + Baseline Ratchet)**; first pilot module: `<pilot_module>` (do NOT edit business logic or `unknown` thresholds in this R0 PR).
+- Approved R0 exceptions (record in `docs/DECISIONS.md`): `<e.g., keep Python >=3.11; allow mechanical import-path-only updates in sibling packages/scripts with zero logic changes>`.
+
+[Exit Criteria]
+1. Follow `.agents/coder.md` §0: request least-privilege startup permissions upfront and output the 4-line declaration.
+2. Copy harness governance files (`AGENTS.md`, `.agents/`, `contracts/{README.md,_shared.md,_TEMPLATE.md}`, `docs/LEGACY_MIGRATION.md`, `docs/adr/0000-template.md`, `STATE/_REFACTORING_MILESTONES_TEMPLATE.md` -> `STATE/MILESTONES.md`, `STATE/HANDOFF.md`, `tests/architecture/`, `tests/*/README.md`, `.github/ISSUE_TEMPLATE/architecture_drift.md`, `.github/pull_request_template.md`) without copying `sample_*` or `ROADMAP.md`.
+3. Resolve non-baselinable `TEST_INTEGRITY` issues (layer markers, unauthorized skips) without weakening any existing assertion; keep all existing tests passing.
+4. Add temporary per-module `mypy`/`ruff` overrides in `pyproject.toml` for legacy modules (removed at R3) and run `python -m tests.architecture.baseline --generate` once.
+5. Save the R1 findings into `STATE/LEGACY_INVENTORY.md`, `STATE/MILESTONES.md`, and `docs/DECISIONS.md`.
+6. Verify all local gates (`tests.architecture`, `ruff`, `mypy`, pytest suites) pass, open a PR targeting `<base_branch>`, watch remote CI, and report without merging.
+
+[Attach R1 Operational Knowledge Inventory Summary Below]
+<paste keep / change / delete / unknown summary from Prompt 1>
+```
