@@ -36,3 +36,8 @@ git branch -d feat/task-<id>
 
 ## 5. Harness Behavior Verification (Cold-Start Dry-Run)
 - Right after initial project adoption or at major milestone closure, the Orchestrator may run scenarios S1–S3 from `docs/AGENT_DRY_RUN.md` inside an isolated temporary worktree using a **fresh agent with zero prior context** to verify procedural adherence, circuit breakers, and handoff continuity, recording the result in the milestone log.
+
+## 6. Unattended Async Mode (Blind Coder + Reviewer via Git)
+- Before launching an unattended run, confirm with the human whether the Coder runs **Implement-Only** (no polling, stop after queuing PRs) or **Async Blind-Review Loop** (bounded periodic check of PR comments/Issues, max **2 round-trips** per PR).
+- Assign only pre-approved, contract-scoped independent modules with disjoint allowed paths; keep `STATE/HANDOFF.md` untouched by overlapping open PRs.
+- Queue all `HUMAN_MERGE_REQUIRED` PRs and `needs-human` Issues for batch human review without blocking independent modules or burning tokens on indefinite waiting.
