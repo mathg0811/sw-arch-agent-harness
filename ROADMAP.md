@@ -9,7 +9,7 @@ To avoid confusion with project milestones (`M1`, `M2`, ...) in `STATE/MILESTONE
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | **H1** | 3-tier architecture + flat contracts + 5 test layers + standalone architecture gates + Reviewer Mode A/B + Pre-Mortem hardening + Dry-Run guide + tiered merge policy + legacy operational knowledge preservation baseline (`ADR-0001`~`0003`) | `v0.1.6` | **DONE** | 2026-12-26 | `v0.1.0` + PR #1, #3, #4, #5, #6, #9, #10 |
 | **H2** | Runtime & operational architecture baseline (`AppConfig` Fail-Fast loading/validation, lightweight structured JSON logging default option, `print()` ban in `modules`/`shared`, level-scoped `Reviewer Mode B`) | `v0.2.0` | **DONE** | 2026-12-27 | PR #11 |
-| **H4** | Incremental migration pattern for large legacy repositories (Baseline Ratchet allowlist + `baseline.json` protected-path anti-abuse guard, practical `Reviewer Mode B` recovery verification) — completes the general-purpose template | `v0.3.0` | **PLANNED** | — | — |
+| **H4** | Incremental migration pattern for large legacy repositories (Baseline Ratchet allowlist + `baseline.json` protected-path anti-abuse guard, Cold-Start refactoring workflow) — completes the general-purpose template | `v0.3.0` | **DONE** | 2026-12-27 | PR #16 |
 | **H3** | AI inference model pipeline contracts, adapter isolation & verification strategy (tensor/version schemas, nondeterminism, tolerances, model hash pinning, latency/memory budgets) — AI/Vision specialization | `v0.4.0` | **PLANNED** | — | — |
 
 ---
@@ -32,11 +32,11 @@ To avoid confusion with project milestones (`M1`, `M2`, ...) in `STATE/MILESTONE
   - [x] `shared/logging.py` lightweight structured JSON logging default option (`apps/` & `adapters/` boundary events, open to external sink adapters) and `print()` ban gate in `modules/` & `shared/`
   - [x] Refined `Reviewer Mode B` to task-level scoped auditing (intentionally omitting rigid resource-teardown boilerplate to avoid language-specific premature over-engineering)
 
-## H4 — Incremental Migration Pattern for Large Legacy Repositories (`v0.3.0`, General-Purpose Template Completion) — PLANNED
+## H4 — Incremental Migration Pattern for Large Legacy Repositories (`v0.3.0`, General-Purpose Template Completion) — DONE
 - **Exit Criteria:**
-  - [x] Operational knowledge preservation guide (`docs/LEGACY_MIGRATION.md`) and dedicated refactoring milestone template (`STATE/_REFACTORING_MILESTONES_TEMPLATE.md`) completed in H1.11
-  - [ ] Baseline Ratchet allowlist that freezes legacy violations while blocking new violations at zero (`tests/architecture/` + `baseline.json` registered as a protected path in `check_merge_policy.py` to prevent agent abuse)
-  - [ ] End-to-end validation of `Reviewer Mode B` level-scoped audit -> cleanup proposal -> Issue approval -> phased refactoring workflow
+  - [x] Operational knowledge preservation guide (`docs/LEGACY_MIGRATION.md`) and dedicated refactoring milestone template (`STATE/_REFACTORING_MILESTONES_TEMPLATE.md`) completed in H1.11 and wired to Baseline Ratchet CLI in H4
+  - [x] Baseline Ratchet allowlist (`tests/architecture/_baseline.py`, `baseline.py`) freezing legacy violations with OS-independent fingerprints, `max_lines` ceilings, `NON_BASELINABLE_GATES` enforcement, `--generate`/`--prune`/`--strict-stale`, and `tests/architecture/baseline.json` protected-path coverage
+  - [x] Automated end-to-end ratchet & anti-abuse regression tests (`tests/architecture/test_gate_self_checks.py`) and Cold-Start Coder workflow alignment across `.agents/coder.md`, `docs/LEGACY_MIGRATION.md`, and `STATE/_REFACTORING_MILESTONES_TEMPLATE.md`
 
 ## H3 — AI Inference Model Pipeline Contracts & Verification (`v0.4.0`, AI/Vision Specialization) — PLANNED
 - **Exit Criteria:**

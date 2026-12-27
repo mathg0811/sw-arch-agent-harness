@@ -5,7 +5,8 @@ Core principle: **"Discard polluted structure, but never silently lose a single 
 
 ## 1. Choose a Migration Path (Phase R0)
 1. **Path A — In-Place Modernization:** When the app's end-to-end runtime flow can still be clearly explained.
-   - Prerequisite: Freeze pre-existing legacy violations using Baseline Ratchet (`ROADMAP.md` H4) so CI does not block on day 1, then migrate one module at a time.
+   - Prerequisite: Freeze pre-existing legacy violations once in Phase R0 using the Baseline Ratchet (`uv run python -m tests.architecture.baseline --generate`), submit `tests/architecture/baseline.json` via PR for human approval, and migrate one module at a time.
+   - Guardrails: `TEST_INTEGRITY`, `NO_SHADOW_TOOL_CONFIGS`, and `NO_UTF8_BOM` are non-baselinable and MUST be fixed before generating a baseline. NEVER re-run `--generate` to hide new violations; as legacy debt is removed in Phase R3, tighten monotonically via `uv run python -m tests.architecture.baseline --prune` (which deletes `baseline.json` automatically once empty) and verify zero stale entries with `uv run python -m tests.architecture --strict-stale`.
 2. **Path B — Clean-Room Migration:** When runaway drift is so severe that even the current runtime flow cannot be reliably explained.
    - Separate the **Discovery Session** from the **Implementation Session**. The Discovery Session extracts contract drafts, the operational knowledge inventory, and I/O samples; the Implementation Session builds the clean target architecture strictly from those three artifacts rather than reading polluted legacy code.
 

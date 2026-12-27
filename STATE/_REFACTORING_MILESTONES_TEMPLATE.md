@@ -17,7 +17,7 @@
 ## R0 — Path Selection & Investigation Scope Lock
 - **Exit Criteria:**
   - [ ] Assess whether end-to-end app runtime flow is explainable -> select Path A (In-Place) or Path B (separated Discovery/Implementation sessions)
-  - [ ] (If Path A) Confirm Baseline Ratchet readiness to freeze pre-existing legacy violations
+  - [ ] (If Path A) Fix any non-baselinable violations (`TEST_INTEGRITY`, `NO_SHADOW_TOOL_CONFIGS`, `NO_UTF8_BOM`), run `uv run python -m tests.architecture.baseline --generate`, and obtain human PR approval for `tests/architecture/baseline.json`
 
 ## R1 — Macro Boundary Map & Operational Knowledge Preservation (NO Micro Code Edits)
 - **Coder executes / Reviewer Mode B audits / Human approves:**
@@ -36,4 +36,5 @@
 - **Exit Criteria:**
   - [ ] (If Path B) Implement in a clean session using only the contract, operational knowledge inventory, and I/O samples — not legacy source files
   - [ ] Wire Walking Skeleton (`mypy src tests`) -> implement -> pass all gates (`architecture`, `ruff`, `mypy`, `unit`, `contracts`, `integration`, `sil`)
+  - [ ] (If Path A with `baseline.json`) Run `uv run python -m tests.architecture.baseline --prune` to lock in removed legacy debt (verify zero stale entries via `uv run python -m tests.architecture --strict-stale`; `baseline.json` is deleted automatically when empty)
   - [ ] Obtain `Reviewer Mode A` `PASS` and human verification of real-world behavior and direction
