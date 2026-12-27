@@ -12,11 +12,11 @@ pytestmark = pytest.mark.hil
 def test_sample_app_hil_bench_template() -> None:
     """Hardware-in-the-Loop (HIL) test skeleton.
 
-    PR CI에서는 제외되며, 전용 하드웨어 벤치에서 HIL_BENCH_READY=1 환경으로 실행한다.
-    실제 장비 연동 시 아래 3단계를 채운다:
-      1) 장비 초기화 및 안전 연결 확인 (pre-flight)
-      2) 실장비 어댑터를 주입한 앱 시나리오 실행 및 타이밍/신호 KPI 판정
-      3) 예외 여부와 무관한 장비 안전 정지 및 리소스 해제 (finally / fixture teardown)
+    Excluded from PR CI; executed on a dedicated hardware bench with HIL_BENCH_READY=1.
+    Fill in the 3 phases below when integrating physical hardware:
+      1) Hardware initialization and safety connection check (pre-flight)
+      2) App scenario execution with real hardware adapters and timing/signal KPI verification
+      3) Unconditional safe stop and resource teardown regardless of exceptions (finally / fixture)
     """
     if os.environ.get("HIL_BENCH_READY") != "1":
         pytest.skip("HIL bench hardware not attached (set HIL_BENCH_READY=1 on dedicated runner)")

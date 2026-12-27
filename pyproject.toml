@@ -16,8 +16,8 @@ line-length = 100
 target-version = "py312"
 
 [tool.ruff.lint]
-# S110: try-except-pass 차단
-# C901, PLR0912, PLR0913, PLR0915: 함수 비대화·분기 폭주 기계적 브레이크
+# S110: block try-except-pass
+# C901, PLR0912, PLR0913, PLR0915: mechanical complexity and bloat brakes
 select = ["E", "F", "I", "B", "UP", "S110", "C901", "PLR0912", "PLR0913", "PLR0915"]
 
 [tool.ruff.lint.mccabe]

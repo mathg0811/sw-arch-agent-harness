@@ -66,7 +66,7 @@ class _BadOutputAdapter:
         return cast(AdapterResultProtocol, self._bad_result)
 
 
-# 1. Golden 정상 입력 + 4. 어댑터 적합성 (Fake & 실제 어댑터 교차 검증)
+# 1. Golden valid inputs + 4. Adapter compliance (cross-check fake & real adapters)
 @pytest.mark.parametrize(
     "adapter",
     [
@@ -82,7 +82,7 @@ def test_golden_and_adapter_compliance(adapter: AdapterProtocol) -> None:
     assert result.items == [1.0, 2.0, 3.0]
 
 
-# 2. 경계값·비정상 입력 (비시퀀스, 오버플로, NaN/Inf 포함)
+# 2. Boundary & negative inputs (non-sequence, overflow, NaN/Inf)
 @pytest.mark.parametrize("timeout_ms", [0, -1, -100, True])
 def test_non_positive_or_bool_timeout_raises_invalid_input(timeout_ms: int) -> None:
     with pytest.raises(InvalidInputError):
@@ -107,7 +107,7 @@ def test_invalid_values_raise_invalid_input(bad_values: object) -> None:
         run_sample(payload, adapter=_GoldenFakeAdapter())
 
 
-# 3. 결함 주입 (타임아웃, 외부 연결 장애, 손상된 어댑터 출력)
+# 3. Fault injection (timeout, external connection failure, corrupted adapter output)
 @pytest.mark.parametrize(
     "adapter",
     [
@@ -141,7 +141,7 @@ def test_invalid_adapter_output_raises_contract_violation(bad_result: object) ->
         run_sample(SampleInput(values=(1.0,)), adapter=_BadOutputAdapter(bad_result))
 
 
-# 4. 불변식 (무상태·호출 간 독립성)
+# 4. Invariants (stateless & independent across calls)
 def test_calls_are_independent_without_mutable_state() -> None:
     adapter = InMemorySampleAdapter()
     first = run_sample(SampleInput(values=(10.0, 20.0)), adapter=adapter)

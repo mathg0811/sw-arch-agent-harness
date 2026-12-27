@@ -1,26 +1,26 @@
-# ADR-0001: 단일 패키지 네임스페이스, 어댑터 격리 및 물리적 브레이크 정책
+# ADR-0001: Single Package Namespace, Adapter Isolation, and Physical Brake Policy
 
-- **날짜:** `2026-12-25`
-- **상태:** Accepted
-- **영향 범위:** `apps` | `modules` | `adapters` | `contracts`
+- **Date:** `2026-12-25`
+- **Status:** Accepted
+- **Scope:** `apps` | `modules` | `adapters` | `contracts`
 
-## 1. 배경 (Context)
-- `src/` 바로 아래에 `apps/`, `modules/`, `adapters/`, `shared/`를 두면, 이 템플릿으로 만든 두 앱을 하나의 Python 환경에 패키지로 동시 설치할 때 최상위 네임스페이스 충돌이 발생한다.
-- `adapters -> modules`를 금지하면서 어댑터 출력을 익명 튜플(`tuple[float, list[float]]`)로 두면 인터페이스 가독성과 타입 안전성이 떨어진다.
-- 단일 파일 300줄 제한만 두면 `part_0.py`, `part_1.py` 같은 연번 쪼개기 편법이나 공용 함수 중복 생성을 막지 못하지만, 모듈 전체 1,000줄 하드 캡은 정상적으로 복잡한 도메인 모듈을 과도하게 제약한다.
-- 1인 운영 저장소에서는 `CODEOWNERS` 필수 승인이 자기 PR 승인 불가 문제로 우회를 유발한다.
+## 1. Context
+- Placing `apps/`, `modules/`, `adapters/`, and `shared/` directly under `src/` causes top-level namespace collisions when two apps built from this template are installed into the same Python environment.
+- Prohibiting `adapters -> modules` while returning anonymous tuples (`tuple[float, list[float]]`) from adapters degrades interface readability and type safety.
+- A 300-line single-file cap alone does not stop numbered file-splitting workarounds (`part_0.py`, `part_1.py`) or duplicate shared helpers, whereas a hard 1,000-line cap per module overly restricts legitimately complex domain modules.
+- In a solo-maintained repository, mandatory `CODEOWNERS` review triggers GitHub's self-approval restriction and encourages admin bypasses.
 
-## 2. 결정 (Decision)
-1. **단일 패키지 네임스페이스:** `src/` 아래에는 단일 프로젝트 패키지 폴더(`src/<pkg>/`, 템플릿 기본값 `src/app_harness/`)만 두고, 그 안에 `apps/`, `modules/`, `adapters/`, `shared/` 4계층을 배치한다.
-2. **어댑터 완전 독립 + 구조적 `Protocol`:** `modules <-> adapters` 양방향 import 금지를 유지한다. 대신 어댑터는 자체 이름 있는 출력 DTO(`@dataclass`)를 제공하고, 모듈은 `_ports.py`에 구조적 `Protocol`을 선언해 익명 튜플 없이 연결한다.
-3. **비대화·중복 브레이크 조합:** 모듈 전체 총량 하드 캡은 두지 않고, **단일 파일 300줄 + 함수 복잡도/문장 상한(`C901`, `PLR0912`, `PLR0913`, `PLR0915`) + 연번 분할 파일명(`part_0` 등) 차단 + 중복 헬퍼 함수명 탐지**로 기계적 통제를 구성한다.
-4. **거버넌스:** 개인 저장소 기준선에서는 `.github/CODEOWNERS` 대신 **`main` 브랜치 보호 Ruleset(직접 푸시 금지 + PR 필수 + CI 전 계층 통과 필수)** 로 통제한다.
+## 2. Decision
+1. **Single Package Namespace:** Allow only a single project package directory under `src/` (`src/<pkg>/`, template default `src/app_harness/`), containing the four layers `apps/`, `modules/`, `adapters/`, and `shared/`.
+2. **Full Adapter Independence + Structural `Protocol`:** Maintain the bidirectional `modules <-> adapters` import ban. Adapters return their own named output DTOs (`@dataclass`), and modules declare structural `Protocol`s in `_ports.py` to avoid anonymous tuples.
+3. **Bloat & Duplication Brake Combination:** Omit a hard 1,000-line module total cap; instead enforce **300-line single-file cap + function complexity/statement caps (`C901`, `PLR0912`, `PLR0913`, `PLR0915`) + numbered split filename bans (`part_0`, etc.) + duplicate helper detection**.
+4. **Solo-Repo Governance:** For the single-maintainer baseline, rely on a **`main` branch protection ruleset (block direct pushes + require PR + require all CI layers)** rather than `.github/CODEOWNERS`.
 
-## 3. 기각한 대안 (Alternatives Rejected)
-- **`src/{apps, modules, adapters, shared}` 유지:** 다중 앱 버전 패키지 동시 설치 시 import 이름 충돌 발생.
-- **`adapters -> modules/<m>/ports.py` 허용:** 하나의 어댑터를 여러 모듈이 공유할 때 어댑터가 특정 모듈에 결합됨.
-- **모듈 전체 총량 1,000줄 하드 캡:** 로깅·에러 처리·도메인 로직이 정당하게 1,000줄을 넘는 모듈을 억지로 분할시키는 역효과.
+## 3. Alternatives Rejected
+- **Keep `src/{apps, modules, adapters, shared}`:** Causes import name collisions when consuming multiple versioned apps in one environment.
+- **Allow `adapters -> modules/<m>/ports.py`:** Couples a shared adapter to a specific module when multiple modules reuse that adapter.
+- **Hard 1,000-line total module cap:** Forces artificial splitting of modules with legitimate logging, error handling, and domain logic.
 
-## 4. 결과 및 재검토 조건 (Consequences)
-- **얻는 것:** 다중 앱 패키지 충돌 원천 방지, 어댑터 재사용성 유지, 익명 튜플 제거, 편법 분할 및 중복 함수 기계적 차단, 1인 운영에서 우회 없는 PR/CI 워크플로우.
-- **재검토 조건:** 팀 단위 협업으로 전환해 작성자·승인자 계정이 분리되면 `CODEOWNERS` 및 `Required approvals >= 1`을 재도입한다.
+## 4. Consequences & Re-evaluation Triggers
+- **Benefits:** Prevents multi-app packaging collisions, preserves adapter reusability, eliminates anonymous tuples, mechanically blocks split/duplication workarounds, and keeps solo PR/CI governance free of admin bypasses.
+- **Re-evaluation Trigger:** When transitioning to multi-person team development with separate author and approver accounts, reintroduce `CODEOWNERS` and `Required approvals >= 1`.

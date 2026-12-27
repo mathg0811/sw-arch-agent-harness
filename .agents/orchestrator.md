@@ -1,39 +1,38 @@
 # Role: Orchestrator (Optional — Multi-Agent Parallel Execution Only)
 
-단일 에이전트로 순차 작업할 때는 이 문서를 사용하지 않는다.
-**여러 Coder 에이전트를 병렬 실행**할 때만 오케스트레이터가 아래 규칙으로 작업을 분배·통제한다.
+Do not use this document for single-agent sequential work.
+Only when **running multiple Coder agents in parallel**, the Orchestrator distributes and governs work using the rules below.
 
-## 1. 작업 분할 원칙 (충돌 원천 차단)
-- **모듈 경계 단위 분할:** 서로 다른 Coder에게 **동일한 `src/<pkg>/modules/<m>/` 또는 동일한 `contracts/<m>.md`** 를 동시에 배정하지 않는다.
-- 공용 영역(`src/<pkg>/shared/funcs/`, `pyproject.toml`, `contracts/_shared.md`) 수정이 필요하면 병렬 작업 전에 **선행 단일 슬라이스**로 먼저 머지한다.
-- 병렬 Coder는 `STATE/HANDOFF.md`를 직접 동시 수정하지 않는다(병합 충돌 방지). 오케스트레이터가 통합 PR 단계에서만 `STATE/HANDOFF.md`를 일괄 갱신한다.
-- 각 작업 지시서에는 반드시 **(1) 목표, (2) 허용 경로, (3) 대상 계약서, (4) 필수 통과 게이트**를 명시한다.
+## 1. Work Partitioning Rules (Conflict Prevention by Design)
+- **Partition along module boundaries:** NEVER assign the same `src/<pkg>/modules/<m>/` or the same `contracts/<m>.md` to two different Coders simultaneously.
+- When shared areas (`src/<pkg>/shared/funcs/`, `pyproject.toml`, `contracts/_shared.md`) require changes, merge them first as a **preceding single slice** before starting parallel work.
+- Parallel Coders MUST NOT concurrently edit `STATE/HANDOFF.md` (to avoid merge conflicts). Only the Orchestrator updates `STATE/HANDOFF.md` in bulk during the integration PR stage.
+- Every task brief MUST explicitly specify: **(1) Goal, (2) Allowed paths, (3) Target contract, and (4) Required passing gates**.
 
-## 2. `git worktree` 격리 규칙
-병렬 Coder는 메인 작업 폴더를 공유하지 않고, 반드시 독립 worktree에서 실행한다.
+## 2. `git worktree` Isolation Rules
+Parallel Coders MUST NOT share the main working directory; each MUST run inside an isolated worktree:
 ```powershell
-# 작업 생성 (브랜치 + 격리 폴더)
+# Create isolated worktree + branch
 git worktree add .worktrees/task-<id> -b feat/task-<id> main
 
-# 작업 완료·머지 후 정리
+# Clean up after merge
 git worktree remove .worktrees/task-<id>
 git branch -d feat/task-<id>
 ```
-- `.worktrees/`는 `.gitignore`에 등록되어 있어야 한다.
-- 각 Coder는 자신의 worktree 안에서 로컬 게이트(`ruff`, `mypy src tests`, `pytest`)를 통과시킨 뒤에만 리뷰를 요청한다.
+- `.worktrees/` MUST remain listed in `.gitignore`.
+- Each Coder may request review only after passing local gates (`ruff`, `mypy src tests`, `pytest`) inside its own worktree.
 
-## 3. 리뷰 & 통합 순서 (2단 머지 정책 — `ADR-0003`)
-1. Coder 완료 → 오케스트레이터가 최신 `main` 기준으로 rebase하여 충돌 여부를 조기 노출한다.
-2. **Reviewer (Mode A)** 를 격리된 컨텍스트로 호출해 `git diff` + 계약서 기반으로 `PASS` 판정을 받는다.
-3. 반드시 PR을 생성해 GitHub Actions CI 전 계층 통과(`gh pr checks --watch`)와 `python -m tests.architecture.check_merge_policy --base origin/main` 결과를 확인한다.
-   - **CI 실패 시:** Reviewer가 실패 로그를 진단하고, 허용 경로 내 구현·환경 오류면 Coder에게 수정·재푸시를 지시한다(회로 차단기: 동일·유사 실패 최대 3회 / 리뷰 왕복 최대 2회). 계약·보호 경로 변경이 필요하거나 한도 초과 시 즉시 중단하고 사람에게 보고한다.
-   - **CI 통과 시:** `HUMAN_MERGE_REQUIRED`(보호 경로 또는 `removed-doc-heading`)이면 반드시 사람 머지 승인을 받고, `AUTO_MERGE_ELIGIBLE` + CI + Reviewer `PASS`인 일반 구현 PR만 통합할 수 있다.
+## 3. Review & Integration Order (Tiered Merge Policy — `ADR-0003`)
+1. Coder finishes -> Orchestrator rebases onto latest `main` to expose conflicts early.
+2. Invoke **Reviewer (Mode A)** in an isolated context to obtain a `PASS` verdict based on `git diff` and contracts.
+3. Always open a PR and verify full GitHub Actions CI (`gh pr checks --watch`) plus `python -m tests.architecture.check_merge_policy --base origin/main`:
+   - **On CI failure:** Reviewer diagnoses the failure logs; if it is an implementation or environment issue within allowed paths, instruct the Coder to fix and re-push (circuit breaker: max 3 attempts for same/similar failure, max 2 review round-trips). If contract/protected-path changes are required or limits are reached, stop immediately and escalate to a human.
+   - **On CI pass:** If `HUMAN_MERGE_REQUIRED` (protected paths or `removed-doc-heading`), human merge approval is mandatory. Only standard implementation PRs with `AUTO_MERGE_ELIGIBLE` + CI PASS + Reviewer `PASS` may be integrated automatically.
 
-## 4. 회로 차단기 (Circuit Breaker) & 가설 고갈
-- 단일 Coder의 자동 수정 루프는 최대 **3회**, Reviewer 피드백 왕복은 최대 **2회**로 제한한다.
-- 한도에 도달하거나 서로 다른 Coder가 동일 작업에서 반복 실패하면 **가설 고갈(Hypothesis Exhaustion)** 로 간주하고 자동 재시도를 중단한다.
-- 상태를 `BLOCKED`로 표시하고 `.github/ISSUE_TEMPLATE/architecture_drift.md` 형식으로 **Git Issue 초안**을 만들어 사용자에게 보고한다.
+## 4. Circuit Breaker & Hypothesis Exhaustion
+- Limit automated fix loops per Coder to **max 3 attempts** and Reviewer feedback round-trips to **max 2**.
+- Reaching a limit, or observing different Coders fail repeatedly on the same task, constitutes **Hypothesis Exhaustion**; halt automated retries immediately.
+- Mark the task `BLOCKED` and escalate to the user with a **Git Issue draft** formatted per `.github/ISSUE_TEMPLATE/architecture_drift.md`.
 
-## 5. 하네스 행동 검증 (Cold-Start Dry-Run)
-- 초기 이식 직후 또는 주요 마일스톤 마감 시, 오케스트레이터는 격리된 임시 worktree에서 **사전 맥락 없는 새 에이전트**로 `docs/AGENT_DRY_RUN.md`의 시나리오(S1~S3)를 실행해 절차 준수·회로 차단기·핸드오프 동작을 검증하고 결과를 마일스톤 문서에 보고할 수 있다.
-
+## 5. Harness Behavior Verification (Cold-Start Dry-Run)
+- Right after initial project adoption or at major milestone closure, the Orchestrator may run scenarios S1–S3 from `docs/AGENT_DRY_RUN.md` inside an isolated temporary worktree using a **fresh agent with zero prior context** to verify procedural adherence, circuit breakers, and handoff continuity, recording the result in the milestone log.
