@@ -3,6 +3,8 @@
 - **Contract (`contracts/*`) or persistent schema (`schema_version`) change:** None / Yes (state breaking impact and version if Yes)
 
 ## 2. Structural Impact Check (2-Minute Reviewer Checkpoint)
+- **Declared allowed paths:** (paste from the 4-line declaration)
+- **Contract approval evidence (if applicable):** (Issue / discussion link, or "N/A")
 - **Newly added dependencies / branches / parameters:** ("None" if none)
 - **Removed or simplified items:** (list redundant parameters, branches, or flow stages removed)
 - **Allowed-path compliance:** Confirmed no edits outside declared allowed paths

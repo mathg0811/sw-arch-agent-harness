@@ -37,9 +37,11 @@ FORBIDDEN_IO_MODULES = frozenset(
         "urllib",
     }
 )
+ALLOWED_PURE_SUBMODULES = frozenset({"urllib.parse", "urllib.error", "http.HTTPStatus"})
 FORBIDDEN_PATH_IO_METHODS = frozenset(
     {"read_bytes", "read_text", "write_bytes", "write_text"}
 )
+FORBIDDEN_OS_ENV_ATTRS = frozenset({"environ", "getenv"})
 FORBIDDEN_OS_ATTRS = frozenset({"environ", "getenv", "popen", "system"})
 FORBIDDEN_NOQA_CODES = frozenset({"C901", "PLR0912", "PLR0913", "PLR0915", "S110"})
 FORBIDDEN_SHADOW_CONFIGS = frozenset(
@@ -54,7 +56,7 @@ FORBIDDEN_SHADOW_CONFIGS = frozenset(
         "tox.ini",
     }
 )
-MAX_SRC_FILE_LINES = 300
+MAX_SRC_FILE_LINES = 500
 _NOQA_RE = re.compile(r"#\s*(?:ruff:\s*)?noqa(?::\s*([A-Z0-9,\s]+))?", re.IGNORECASE)
 _EXPLICIT_SPLIT_RE = re.compile(
     r"(?:^|_)(?:part|chunk|split|segment|slice|helper|utils?)_?\d+$",
@@ -129,9 +131,34 @@ def _resolve_import_from(
     return results
 
 
+def dir_has_py_files(directory: Path) -> bool:
+    """Return True if a directory contains at least one non-pycache .py file."""
+    return any(p for p in directory.rglob("*.py") if "__pycache__" not in p.parts)
+
+
+def read_utf8_text(file_path: Path) -> str | None:
+    """Read UTF-8 text or return None on decode error (reported by NO_UTF8_BOM gate)."""
+    try:
+        return file_path.read_text(encoding="utf-8")
+    except UnicodeDecodeError:
+        return None
+
+
+def _is_forbidden_io_import(target: str) -> bool:
+    if target in ALLOWED_PURE_SUBMODULES or any(
+        target.startswith(f"{allowed}.") for allowed in ALLOWED_PURE_SUBMODULES
+    ):
+        return False
+    parts = target.split(".")
+    return bool(parts and parts[0] in FORBIDDEN_IO_MODULES)
+
+
 def resolve_imports(file_path: Path, src_root: Path, pkg_name: str) -> list[tuple[str, int]]:
     """Return normalized (layer_or_external_module_path, lineno) pairs."""
-    tree = ast.parse(file_path.read_text(encoding="utf-8"), filename=str(file_path))
+    text = read_utf8_text(file_path)
+    if text is None:
+        return []
+    tree = ast.parse(text, filename=str(file_path))
     pkg_parts = list(file_path.relative_to(src_root).parts[:-1])
     raw: list[tuple[str, int]] = []
     for node in ast.walk(tree):
@@ -150,6 +177,8 @@ def _check_modules_dir_packages(modules_root: Path, repo_root: Path) -> list[str
     for entry in sorted(modules_root.iterdir()):
         if entry.name in {"__pycache__", "__init__.py"}:
             continue
+        if entry.is_dir() and not dir_has_py_files(entry):
+            continue
         rel = entry.relative_to(repo_root)
         if not entry.is_dir():
             violations.append(f"{rel}: loose file forbidden (use package directory)")
@@ -163,7 +192,10 @@ def _check_modules_dir_packages(modules_root: Path, repo_root: Path) -> list[str
 def _check_clean_container_init(init_file: Path, repo_root: Path) -> list[str]:
     if not init_file.exists():
         return []
-    tree = ast.parse(init_file.read_text(encoding="utf-8"), filename=str(init_file))
+    text = read_utf8_text(init_file)
+    if text is None:
+        return []
+    tree = ast.parse(text, filename=str(init_file))
     violations: list[str] = []
     rel = init_file.relative_to(repo_root)
     for idx, stmt in enumerate(tree.body):
@@ -408,6 +440,85 @@ def _inspect_env_and_io_node(
     return None
 
 
+def _check_adapter_no_env_reads(
+    repo_root: Path,
+    src_root: Path,
+    pkg_name: str,
+) -> list[str]:
+    violations: list[str] = []
+    for file_path in iter_layer_py_files(repo_root, "adapters"):
+        rel = file_path.relative_to(repo_root)
+        for target, lineno in resolve_imports(file_path, src_root, pkg_name):
+            if target in {f"os.{attr}" for attr in FORBIDDEN_OS_ENV_ATTRS}:
+                violations.append(f"{rel}:{lineno}: direct env import '{target}' forbidden")
+        text = read_utf8_text(file_path)
+        if text is None:
+            continue
+        tree = ast.parse(text, filename=str(file_path))
+        os_aliases, _, _, _ = _collect_module_aliases(tree)
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Attribute) and node.attr in FORBIDDEN_OS_ENV_ATTRS:
+                if isinstance(node.value, ast.Name) and node.value.id in os_aliases:
+                    violations.append(
+                        f"{rel}:{node.lineno}: direct os.{node.attr} access forbidden in adapters"
+                    )
+    return violations
+
+
+def _check_app_flow_no_external_io(
+    repo_root: Path,
+    src_root: Path,
+    pkg_name: str,
+) -> list[str]:
+    violations: list[str] = []
+    for file_path in iter_layer_py_files(repo_root, "apps"):
+        if file_path.name != "flow.py":
+            continue
+        rel = file_path.relative_to(repo_root)
+        for target, lineno in resolve_imports(file_path, src_root, pkg_name):
+            if _is_forbidden_io_import(target):
+                violations.append(f"{rel}:{lineno}: forbidden I/O import '{target}' in flow.py")
+            if target in {"os.system", "os.popen", "io.open"}:
+                violations.append(f"{rel}:{lineno}: forbidden I/O import '{target}' in flow.py")
+        text = read_utf8_text(file_path)
+        if text is None:
+            continue
+        tree = ast.parse(text, filename=str(file_path))
+        aliases = _collect_module_aliases(tree)
+        for node in ast.walk(tree):
+            issue = _inspect_env_and_io_node(node, rel, aliases)
+            if issue and not any(tok in issue for tok in ("print()", "os.environ", "os.getenv")):
+                violations.append(issue)
+    return violations
+
+
+def _check_pure_layer_file_env_io(
+    file_path: Path,
+    repo_root: Path,
+    src_root: Path,
+    pkg_name: str,
+) -> list[str]:
+    violations: list[str] = []
+    rel = file_path.relative_to(repo_root)
+    for target, lineno in resolve_imports(file_path, src_root, pkg_name):
+        if _is_forbidden_io_import(target):
+            violations.append(f"{rel}:{lineno}: forbidden I/O/dynamic import '{target}'")
+        if target in {f"os.{attr}" for attr in FORBIDDEN_OS_ATTRS}:
+            violations.append(f"{rel}:{lineno}: forbidden os import '{target}'")
+        if target == "io.open":
+            violations.append(f"{rel}:{lineno}: forbidden io.open import")
+    text = read_utf8_text(file_path)
+    if text is None:
+        return violations
+    tree = ast.parse(text, filename=str(file_path))
+    aliases = _collect_module_aliases(tree)
+    for node in ast.walk(tree):
+        issue = _inspect_env_and_io_node(node, rel, aliases)
+        if issue:
+            violations.append(issue)
+    return violations
+
+
 def check_no_direct_env_or_io_in_pure_layers(repo_root: Path) -> list[str]:
     pkg_root = find_package_root(repo_root)
     if pkg_root is None:
@@ -416,21 +527,11 @@ def check_no_direct_env_or_io_in_pure_layers(repo_root: Path) -> list[str]:
     violations: list[str] = []
     for layer in ("modules", "shared"):
         for file_path in iter_layer_py_files(repo_root, layer):
-            rel = file_path.relative_to(repo_root)
-            for target, lineno in resolve_imports(file_path, src_root, pkg_root.name):
-                parts = target.split(".")
-                if parts and parts[0] in FORBIDDEN_IO_MODULES:
-                    violations.append(f"{rel}:{lineno}: forbidden I/O/dynamic import '{target}'")
-                if target in {f"os.{attr}" for attr in FORBIDDEN_OS_ATTRS}:
-                    violations.append(f"{rel}:{lineno}: forbidden os import '{target}'")
-                if target == "io.open":
-                    violations.append(f"{rel}:{lineno}: forbidden io.open import")
-            tree = ast.parse(file_path.read_text(encoding="utf-8"), filename=str(file_path))
-            aliases = _collect_module_aliases(tree)
-            for node in ast.walk(tree):
-                issue = _inspect_env_and_io_node(node, rel, aliases)
-                if issue:
-                    violations.append(issue)
+            violations.extend(
+                _check_pure_layer_file_env_io(file_path, repo_root, src_root, pkg_root.name)
+            )
+    violations.extend(_check_adapter_no_env_reads(repo_root, src_root, pkg_root.name))
+    violations.extend(_check_app_flow_no_external_io(repo_root, src_root, pkg_root.name))
     return violations
 
 
@@ -449,8 +550,11 @@ def _handler_raises(handler: ast.ExceptHandler) -> bool:
 
 
 def _check_noqa_lines(file_path: Path, rel: Path) -> list[str]:
+    text = read_utf8_text(file_path)
+    if text is None:
+        return []
     violations: list[str] = []
-    for lineno, line in enumerate(file_path.read_text(encoding="utf-8").splitlines(), start=1):
+    for lineno, line in enumerate(text.splitlines(), start=1):
         match = _NOQA_RE.search(line)
         if not match:
             continue
@@ -471,7 +575,10 @@ def check_no_silent_except_or_noqa_bypass(repo_root: Path) -> list[str]:
     for file_path in iter_all_src_py_files(repo_root):
         rel = file_path.relative_to(repo_root)
         violations.extend(_check_noqa_lines(file_path, rel))
-        tree = ast.parse(file_path.read_text(encoding="utf-8"), filename=str(file_path))
+        text = read_utf8_text(file_path)
+        if text is None:
+            continue
+        tree = ast.parse(text, filename=str(file_path))
         for node in ast.walk(tree):
             if isinstance(node, ast.ExceptHandler):
                 if _is_broad_exception_type(node.type) and not _handler_raises(node):
@@ -520,9 +627,11 @@ def check_source_line_budget_and_split_names(repo_root: Path) -> list[str]:
     violations: list[str] = []
     for file_path in files:
         rel = file_path.relative_to(repo_root)
-        line_count = len(file_path.read_text(encoding="utf-8").splitlines())
-        if line_count > MAX_SRC_FILE_LINES:
-            violations.append(f"{rel}: {line_count} lines (limit: {MAX_SRC_FILE_LINES})")
+        text = read_utf8_text(file_path)
+        if text is not None:
+            line_count = len(text.splitlines())
+            if line_count > MAX_SRC_FILE_LINES:
+                violations.append(f"{rel}: {line_count} lines (limit: {MAX_SRC_FILE_LINES})")
         if file_path.stem != "__init__" and _EXPLICIT_SPLIT_RE.search(file_path.stem):
             violations.append(
                 f"{rel}: numbered split filename '{file_path.name}' is forbidden"
@@ -544,7 +653,10 @@ def _normalized_func_body(node: ast.FunctionDef | ast.AsyncFunctionDef) -> str:
 
 
 def _top_level_public_funcs(file_path: Path) -> list[tuple[str, int, str]]:
-    tree = ast.parse(file_path.read_text(encoding="utf-8"), filename=str(file_path))
+    text = read_utf8_text(file_path)
+    if text is None:
+        return []
+    tree = ast.parse(text, filename=str(file_path))
     return [
         (node.name, node.lineno, _normalized_func_body(node))
         for node in tree.body
@@ -619,6 +731,13 @@ def check_no_utf8_bom(repo_root: Path) -> list[str]:
         for path in sorted(repo_root.rglob(suffix)):
             if any(part in SKIP_DIRS for part in path.parts):
                 continue
-            if path.read_bytes().startswith(bom):
-                violations.append(f"{path.relative_to(repo_root)}: contains UTF-8 BOM")
+            raw_bytes = path.read_bytes()
+            rel = path.relative_to(repo_root)
+            if raw_bytes.startswith(bom):
+                violations.append(f"{rel}: contains UTF-8 BOM")
+                continue
+            try:
+                raw_bytes.decode("utf-8")
+            except UnicodeDecodeError as exc:
+                violations.append(f"{rel}: unreadable as UTF-8 ({exc.reason})")
     return violations

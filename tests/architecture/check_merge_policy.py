@@ -81,11 +81,29 @@ def classify_changed_paths(
     paths: list[str],
     *,
     removed_doc_headings: list[tuple[str, str]] | None = None,
+    has_uncommitted_changes: bool = False,
 ) -> tuple[str, list[str]]:
     protected = sorted({_normalize_repo_path(p) for p in paths if is_protected_path(p)})
     if protected or removed_doc_headings:
         return "HUMAN_MERGE_REQUIRED", protected
+    if has_uncommitted_changes:
+        return "NOT_ELIGIBLE_UNCOMMITTED_CHANGES", []
+    if not paths:
+        return "NO_CHANGES_NOT_ELIGIBLE", []
     return "AUTO_MERGE_ELIGIBLE", []
+
+
+def _git_has_uncommitted_changes(*, cwd: str | None = None) -> bool:
+    proc = subprocess.run(
+        ["git", "status", "--porcelain"],
+        capture_output=True,
+        text=True,
+        cwd=cwd,
+        check=False,
+    )
+    if proc.returncode != 0:
+        raise RuntimeError(proc.stderr.strip() or "git status --porcelain failed")
+    return bool(proc.stdout.strip())
 
 
 def _git_changed_files(base_ref: str, *, cwd: str | None = None) -> list[str]:
@@ -132,18 +150,26 @@ def main(argv: list[str] | None = None) -> int:
     if args.files is not None:
         paths = list(args.files)
         removed_headings: list[tuple[str, str]] = []
+        dirty = False
     else:
         paths = _git_changed_files(args.base)
         removed_headings = find_removed_doc_headings(_git_markdown_diff(args.base))
+        dirty = _git_has_uncommitted_changes()
 
-    verdict, protected = classify_changed_paths(paths, removed_doc_headings=removed_headings)
+    verdict, protected = classify_changed_paths(
+        paths,
+        removed_doc_headings=removed_headings,
+        has_uncommitted_changes=dirty,
+    )
     print(f"[MERGE POLICY] {verdict} (checked {len(paths)} changed file(s))")
     for item in protected:
         print(f"  - protected: {item}")
     for file_path, heading in removed_headings:
         print(f"  - removed-doc-heading: {file_path} -> {heading}")
+    if dirty:
+        print("  - working-tree: uncommitted changes present; commit before checking eligibility")
 
-    if args.fail_on_protected and verdict == "HUMAN_MERGE_REQUIRED":
+    if args.fail_on_protected and verdict != "AUTO_MERGE_ELIGIBLE":
         return 1
     return 0
 

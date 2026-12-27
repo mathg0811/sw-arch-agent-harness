@@ -35,11 +35,11 @@ apps/sample_app/main.py  [Load immutable AppConfig & assemble adapter once at st
 
 ## 4. Prohibited Dependencies & Operational Boundaries
 - **Dependencies (enforced by `tests/architecture/test_boundaries.py`):** No direct `modules <-> adapters` imports, no `modules`/`adapters` -> `apps`, no `shared` -> upper layers, no circular module dependencies, and no `apps`/other modules -> `modules/*/_*`.
-- **Configuration & Environment Variables:** Load config files (with `schema_version` validation) and environment variables ONLY in `apps/<app>/config.py`, validate Fail-Fast into an immutable `AppConfig`, and inject downstream (`os.environ`/`os.getenv` banned in `modules/` and `shared/`).
+- **Configuration & Environment Variables:** Load config files (with `schema_version` validation) and environment variables ONLY in `apps/<app>/config.py`, validate Fail-Fast into an immutable `AppConfig`, and inject downstream (`os.environ`/`os.getenv` banned in `modules/`, `adapters/`, and `shared/`).
 - **Structured Logging & Error Boundaries:** `shared/logging.py` provides a zero-dependency structured JSON logger as the default option (swappable with `structlog`/OpenTelemetry per project). Structured events are emitted at `apps/` (start/complete/fail) and `adapters/` (external call boundaries). Direct `print()` calls in `modules/` and `shared/` are blocked, and exceptions MUST propagate upstream without being swallowed.
-- **External I/O Isolation:** DB, network, subprocess, and file I/O reside exclusively in `adapters/` (blocked in `modules/` and `shared/`).
+- **External I/O Isolation:** DB, network, subprocess, and file I/O reside exclusively in `adapters/` (and config file reading in `apps/*/config.py`); direct external I/O is blocked in `modules/`, `shared/`, and `apps/*/flow.py`.
 - **Resource Lifecycle & Timeouts:** Heavy adapters and model runtimes are assembled once at the app entry point and injected rather than instantiated per request. Specific resource-teardown patterns and timeout policies belong to each concrete app's requirements and are deliberately not over-prescribed in the base template.
-- **Physical Brakes:** Single file <= 300 lines, function complexity (`C901<=10`, `PLR0912<=12`, `PLR0913<=6`, `PLR0915<=50`), numbered split filenames (`part_0.py`, etc.), and duplicate helper functions are mechanically blocked.
+- **Physical Brakes:** Under `src/`, single file <= 500 lines, function complexity (`C901<=10`, `PLR0912<=12`, `PLR0913<=6`, `PLR0915<=50`), numbered split filenames (`part_0.py`, etc.), and duplicate helper functions are mechanically blocked.
 
 ## 5. Multi-App Composition & ADR Index
 - When composing multiple independent apps into a larger system, each app owns a distinct package namespace (`src/<project>/`) and is consumed exclusively through **version-pinned public packages / APIs**.

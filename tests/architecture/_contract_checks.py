@@ -6,9 +6,10 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
-from tests.architecture._checks import SKIP_DIRS, find_package_root
+from tests.architecture._checks import SKIP_DIRS, dir_has_py_files, find_package_root
 
 _JSON_BLOCK_RE = re.compile(r"```json\s*(\{.*?\})\s*```", re.DOTALL)
+_SEMVER_RE = re.compile(r"^\d+\.\d+\.\d+$")
 _ALLOWED_CONFTEST_HOOKS = frozenset({"pytest_addoption", "pytest_configure"})
 
 
@@ -119,6 +120,47 @@ def _check_public_symbol_reassignment(
     return violations
 
 
+def _verify_single_api_function(
+    mod_rel: Path,
+    mod_name: str,
+    fn_name: str,
+    fn_spec: dict[str, object],
+    info: _ApiFunctionInfo,
+) -> list[str]:
+    violations: list[str] = []
+    if info.has_varargs or info.has_kwargs:
+        violations.append(
+            f"{mod_rel}/api.py:{fn_name}: *args/**kwargs forbidden on contracted public API"
+        )
+    if info.params != fn_spec.get("params"):
+        violations.append(
+            f"{mod_rel}/api.py:{fn_name}: params {info.params} "
+            f"!= contract {fn_spec.get('params')}"
+        )
+    expected_types = fn_spec.get("param_types")
+    if not isinstance(expected_types, dict):
+        violations.append(
+            f"contracts/{mod_name}.md:{fn_name}: missing required 'param_types' dict"
+        )
+    elif info.param_types != expected_types:
+        violations.append(
+            f"{mod_rel}/api.py:{fn_name}: param_types {info.param_types} "
+            f"!= contract {expected_types}"
+        )
+    if info.defaults != fn_spec.get("defaults", {}):
+        violations.append(
+            f"{mod_rel}/api.py:{fn_name}: defaults {info.defaults} "
+            f"!= contract {fn_spec.get('defaults', {})}"
+        )
+    expected_ret = fn_spec.get("returns")
+    if expected_ret is not None and info.returns != expected_ret:
+        violations.append(
+            f"{mod_rel}/api.py:{fn_name}: return type '{info.returns}' "
+            f"!= contract '{expected_ret}'"
+        )
+    return violations
+
+
 def _verify_api_functions(
     mod_rel: Path,
     mod_name: str,
@@ -134,34 +176,11 @@ def _verify_api_functions(
         if fn_name not in actual_funcs:
             violations.append(f"{mod_rel}/api.py: missing contracted function '{fn_name}'")
             continue
-        if not isinstance(fn_spec, dict):
-            continue
-        info = actual_funcs[fn_name]
-        if info.has_varargs or info.has_kwargs:
-            violations.append(
-                f"{mod_rel}/api.py:{fn_name}: *args/**kwargs forbidden on contracted public API"
-            )
-        if info.params != fn_spec.get("params"):
-            violations.append(
-                f"{mod_rel}/api.py:{fn_name}: params {info.params} "
-                f"!= contract {fn_spec.get('params')}"
-            )
-        expected_types = fn_spec.get("param_types")
-        if isinstance(expected_types, dict) and info.param_types != expected_types:
-            violations.append(
-                f"{mod_rel}/api.py:{fn_name}: param_types {info.param_types} "
-                f"!= contract {expected_types}"
-            )
-        if info.defaults != fn_spec.get("defaults", {}):
-            violations.append(
-                f"{mod_rel}/api.py:{fn_name}: defaults {info.defaults} "
-                f"!= contract {fn_spec.get('defaults', {})}"
-            )
-        expected_ret = fn_spec.get("returns")
-        if expected_ret is not None and info.returns != expected_ret:
-            violations.append(
-                f"{mod_rel}/api.py:{fn_name}: return type '{info.returns}' "
-                f"!= contract '{expected_ret}'"
+        if isinstance(fn_spec, dict):
+            violations.extend(
+                _verify_single_api_function(
+                    mod_rel, mod_name, fn_name, fn_spec, actual_funcs[fn_name]
+                )
             )
     return violations
 
@@ -204,6 +223,44 @@ def _parse_contract_spec(contract_file: Path) -> dict[str, object] | None:
     return data if isinstance(data, dict) else None
 
 
+def _extract_shared_error_names(shared_errors_file: Path) -> set[str] | None:
+    if not shared_errors_file.exists():
+        return None
+    tree = ast.parse(
+        shared_errors_file.read_text(encoding="utf-8"), filename=str(shared_errors_file)
+    )
+    return {node.name for node in tree.body if isinstance(node, ast.ClassDef)}
+
+
+def _verify_contract_metadata(
+    contract_file: Path,
+    spec: dict[str, object],
+    shared_errors_file: Path,
+) -> list[str]:
+    violations: list[str] = []
+    version = spec.get("version")
+    if not isinstance(version, str) or not _SEMVER_RE.match(version):
+        violations.append(
+            f"contracts/{contract_file.name}: contract-spec.version must be SemVer 'X.Y.Z', "
+            f"got {version!r}"
+        )
+    spec_errors = spec.get("errors")
+    if not isinstance(spec_errors, list) or not all(isinstance(e, str) for e in spec_errors):
+        violations.append(
+            f"contracts/{contract_file.name}: contract-spec.errors must be a list of error names"
+        )
+        return violations
+    known_errors = _extract_shared_error_names(shared_errors_file)
+    if known_errors is not None:
+        unknown = [e for e in spec_errors if e not in known_errors]
+        if unknown:
+            violations.append(
+                f"contracts/{contract_file.name}: unknown contract-spec.errors {unknown} "
+                f"(not defined in shared/errors.py)"
+            )
+    return violations
+
+
 def _verify_single_contract(repo_root: Path, pkg_root: Path, contract_file: Path) -> list[str]:
     mod_name = contract_file.stem
     spec = _parse_contract_spec(contract_file)
@@ -216,14 +273,18 @@ def _verify_single_contract(repo_root: Path, pkg_root: Path, contract_file: Path
     api_file = mod_dir / "api.py"
     test_file = repo_root / "tests" / "contracts" / f"test_{mod_name}_contract.py"
 
-    violations: list[str] = []
+    violations = _verify_contract_metadata(
+        contract_file, spec, pkg_root / "shared" / "errors.py"
+    )
+    missing_files: list[str] = []
     if not api_file.exists():
-        violations.append(f"contracts/{contract_file.name}: missing {mod_rel}/api.py")
+        missing_files.append(f"contracts/{contract_file.name}: missing {mod_rel}/api.py")
     if not test_file.exists():
-        violations.append(
+        missing_files.append(
             f"contracts/{contract_file.name}: missing {test_file.relative_to(repo_root)}"
         )
-    if violations:
+    if missing_files:
+        violations.extend(missing_files)
         return violations
 
     expected_exports = spec.get("exports")
@@ -255,30 +316,37 @@ def _verify_single_contract(repo_root: Path, pkg_root: Path, contract_file: Path
     return violations
 
 
+def _check_uncontracted_modules(
+    repo_root: Path,
+    contracts_root: Path,
+    modules_root: Path,
+) -> list[str]:
+    if not modules_root.exists():
+        return []
+    violations: list[str] = []
+    for mod_dir in sorted(modules_root.iterdir()):
+        if not mod_dir.is_dir() or mod_dir.name == "__pycache__" or not dir_has_py_files(mod_dir):
+            continue
+        rel = mod_dir.relative_to(repo_root)
+        if mod_dir.name.startswith("_"):
+            violations.append(f"{rel}: underscore module package forbidden (no contract bypass)")
+        elif not (contracts_root / f"{mod_dir.name}.md").exists():
+            violations.append(f"{rel}: missing contracts/{mod_dir.name}.md")
+    return violations
+
+
 def check_contract_spec_alignment(repo_root: Path) -> list[str]:
     pkg_root = find_package_root(repo_root)
     if pkg_root is None:
         return ["cannot determine single package under src/"]
     contracts_root = repo_root / "contracts"
-    modules_root = pkg_root / "modules"
     violations: list[str] = []
     if contracts_root.exists():
         for cf in sorted(contracts_root.glob("*.md")):
             if cf.name == "README.md" or cf.name.startswith("_"):
                 continue
             violations.extend(_verify_single_contract(repo_root, pkg_root, cf))
-    if modules_root.exists():
-        for mod_dir in sorted(modules_root.iterdir()):
-            if not mod_dir.is_dir() or mod_dir.name == "__pycache__":
-                continue
-            if mod_dir.name.startswith("_"):
-                rel = mod_dir.relative_to(repo_root)
-                violations.append(
-                    f"{rel}: underscore module package forbidden (no contract bypass)"
-                )
-            elif not (contracts_root / f"{mod_dir.name}.md").exists():
-                rel = mod_dir.relative_to(repo_root)
-                violations.append(f"{rel}: missing contracts/{mod_dir.name}.md")
+    violations.extend(_check_uncontracted_modules(repo_root, contracts_root, pkg_root / "modules"))
     return violations
 
 

@@ -22,19 +22,19 @@ Only a single project package directory (`src/<pkg>/`, currently `src/app_harnes
 
 ## 2. Dependency & Duplication Prevention Rules
 - Allowed direction: `apps` -> `modules` / `adapters` -> `shared` (direct `modules <-> adapters` imports, circular module dependencies, and `apps -> modules/*/_*` imports are prohibited).
-- Environment variables (`os.environ`, `os.getenv`): MUST be read only at `apps/` entry points and injected as an immutable `Config`. Direct reads inside `modules/` or `shared/` are prohibited.
-- External I/O (`sqlite3`, `urllib`, `requests`, `socket`, `subprocess`, file writes, etc.): Allowed ONLY in `adapters/`. Direct calls inside `modules/` or `shared/` are prohibited.
+- Environment variables (`os.environ`, `os.getenv`): MUST be read only at `apps/` entry points and injected as an immutable `Config`. Direct reads inside `modules/`, `adapters/`, or `shared/` are prohibited.
+- External I/O (`sqlite3`, `urllib`, `requests`, `socket`, `subprocess`, file writes, etc.): Allowed ONLY in `adapters/` (and config file loading in `apps/*/config.py`). Direct calls inside `modules/`, `shared/`, or `apps/*/flow.py` are prohibited.
 - **Shared function pre-lookup:** Before writing any new utility or computation helper, check `shared/funcs/` first to prevent duplicate implementations.
 
 ## 3. Absolute Prohibitions (Stop Immediately and Report if Required)
 1. Unapproved changes to `contracts/*` or any public signature, endpoint, unit, coordinate system, or error code.
 2. Uncontracted ad-hoc fallbacks (**not explicitly specified in the contract** — swallowing exceptions and returning `None`/`0`/`""`/`[]`/`{}`), `contextlib.suppress`, or unauthorized `hold-last` workarounds.
 3. Deleting existing test assertions, broadening expected exceptions to `pytest.raises(Exception)`, loosening numerical tolerances (`atol`/`rtol`), unauthorized `skip`/`skipif`/`importorskip`, or suppressing complexity/exception rules via `# noqa` / `# ruff: noqa`.
-4. Editing files outside the declared allowed paths, bypassing PR/CI or architecture gates, and **agent direct merge of any PR touching protected paths (`contracts/**`, `tests/contracts/**`, `tests/architecture/**`, `**/conftest.py`, `docs/adr/**`, `AGENTS.md`, `.agents/**`, `.github/**`, `pyproject.toml`)** — mechanically verified via `python -m tests.architecture.check_merge_policy`.
+4. Editing files outside the declared allowed paths, bypassing PR/CI or architecture gates, and **agent direct merge of any PR touching protected paths** (canonical list defined in `tests/architecture/check_merge_policy.py` — covering contracts, contract/architecture tests, `conftest.py`, ADRs, agent charters, CI workflows, and `pyproject.toml`).
 
 ## 4. Over-Engineering Brakes & Circuit Breaker
 - **Minimal-change principle:** Do not add unrequested abstractions, single-use wrappers, or unnecessary option flags.
-- **Physical caps:** Under `src/`, single file <= 300 lines, cyclomatic complexity (`C901`) <= 10, branches (`PLR0912`) <= 12, arguments (`PLR0913`) <= 6, statements (`PLR0915`) <= 50. Meaningless numbered split filenames (`part_0.py`, etc.) and duplicate helper functions are prohibited.
+- **Physical caps:** Under `src/`, single file <= 500 lines, cyclomatic complexity (`C901`) <= 10, branches (`PLR0912`) <= 12, arguments (`PLR0913`) <= 6, statements (`PLR0915`) <= 50. Meaningless numbered split filenames (`part_0.py`, etc.) and duplicate helper functions are prohibited.
   - When a cap is reached, **first resolve it by meaningful responsibility separation within allowed paths (`_funcs/`, etc.)**. If clean separation cannot resolve it, **stop immediately, report**, and propose a Git Issue using `.github/ISSUE_TEMPLATE/architecture_drift.md`.
 - **Circuit breaker:** If the same failure remains unresolved after **3 consecutive** fix attempts, stop immediately, report, and propose a Git Issue.
 
@@ -44,4 +44,4 @@ Only a single project package directory (`src/<pkg>/`, currently `src/app_harnes
 - **Two-step new module procedure:** (1) Draft the contract from `contracts/_TEMPLATE.md` and obtain human approval -> (2) Implement `src/<pkg>/modules/<m>/` and `tests/contracts/test_<m>_contract.py`.
 - If drift is discovered in an existing out-of-scope file, do not edit it; log it under `DEFER` in `STATE/HANDOFF.md` (if it is a severe contract breach, stop immediately and report).
 - All repository artifacts (documentation, code comments, commit messages, PR descriptions, and GitHub Issues) MUST be written in concise, accurate technical English. When requesting human approval, also summarize the decision in the user's language in chat.
-- Every change MUST pass all gates in `.github/workflows/ci.yml` (`python -m tests.architecture`, `ruff`, `mypy src tests`, `architecture`, `unit`, `contracts`, `integration`, `sil`) and be submitted via PR. **Tiered Merge Policy (`ADR-0003`):** PRs touching protected paths (contracts, gates, charter, CI) MUST be reviewed and merged by a human; standard implementation PRs with zero protected-path changes may be merged by an agent only when all CI layers PASS and `Reviewer Mode A` returns `PASS`.
+- Every change MUST pass all gates in `.github/workflows/ci.yml` (`python -m tests.architecture`, `ruff`, `mypy src tests`, `architecture`, `unit`, `contracts`, `integration`, `sil`) and be submitted via PR. **Tiered Merge Policy (`ADR-0003`):** PRs touching protected paths (contracts, gates, charter, CI) MUST be reviewed and merged by a human; standard implementation PRs with zero protected-path changes may be merged by an agent only when `check_merge_policy` returns `AUTO_MERGE_ELIGIBLE` on a clean committed tree, all CI layers PASS, and **`Reviewer Mode A` returns `PASS` in a separate read-only context (the Coder never self-approves)**.

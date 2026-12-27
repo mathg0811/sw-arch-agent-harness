@@ -4,7 +4,7 @@ import json
 import re
 from collections import Counter
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from tests.architecture._checks import MAX_SRC_FILE_LINES
 
@@ -12,6 +12,7 @@ BASELINE_REL_PATH = Path("tests") / "architecture" / "baseline.json"
 SUPPORTED_BASELINE_SCHEMA_VERSION = 1
 NON_BASELINABLE_GATES = frozenset(
     {
+        "SRC_LAYOUT_ALLOWLIST",
         "TEST_INTEGRITY",
         "NO_SHADOW_TOOL_CONFIGS",
         "NO_UTF8_BOM",
@@ -21,6 +22,9 @@ NON_BASELINABLE_GATES = frozenset(
 _ALLOWED_TOP_LEVEL_KEYS = frozenset({"schema_version", "gates", "max_lines"})
 _PATH_LINENO_RE = re.compile(r"^([^:]+):\d+:(.+)$")
 _LINE_BUDGET_RE = re.compile(r"^(.+?): (\d+) lines \(limit: (\d+)\)$")
+_CONSECUTIVE_SPLIT_RE = re.compile(
+    r"^consecutive numbered split files for '([^']+)': \['([^']+)'"
+)
 
 
 class BaselineSchemaError(ValueError):
@@ -54,6 +58,11 @@ def empty_baseline() -> ArchitectureBaseline:
 def normalize_violation_fingerprint(raw: str) -> str:
     """Normalize OS path separators and strip line numbers for stable fingerprinting."""
     posix_text = raw.replace("\\", "/")
+    split_match = _CONSECUTIVE_SPLIT_RE.match(posix_text)
+    if split_match:
+        prefix = split_match.group(1)
+        parent = PurePosixPath(split_match.group(2)).parent.as_posix()
+        return f"consecutive numbered split files for '{prefix}' in '{parent}'"
     match = _PATH_LINENO_RE.match(posix_text)
     if match:
         return f"{match.group(1)}:{match.group(2)}"
@@ -187,6 +196,10 @@ def _evaluate_bloat_line_budgets(
             unbaselined_line.append(
                 f"{rel_path}: {actual_lines} lines exceeds baselined max_lines "
                 f"{allowed_max} (limit: {limit})"
+            )
+        elif actual_lines < allowed_max:
+            stale_line.append(
+                f"max_lines:{rel_path} (actual {actual_lines} < baseline {allowed_max})"
             )
 
     for rel_path in sorted(baseline_max_lines):
