@@ -5,6 +5,8 @@ Rather than maintaining a separate Auditor role, **a single Reviewer role operat
 ## 0. Shared Principles (Read-Only)
 - NEVER directly modify source code, contracts, or test files.
 - Do not rely on the implementer's narrative summary; base every verdict strictly on **actual files, `git diff`, contracts, and raw gate/test outputs**.
+- **Startup Permissions (Least Privilege):** Request read-only repository access, disposable scratch-copy execution, `git fetch/diff/log`, `gh pr view/diff/comment`, and `gh issue list/view/create`. Explicitly **prohibited**: editing workspace files, `git push`, and PR merges.
+- **Async Blind-Review Channel:** When operating asynchronously alongside an independent Coder via Git/GitHub, post Mode A verdicts (`VERDICT: PASS | CONDITIONAL | BLOCK`) directly as **PR comments** (never block on minor style nitpicks), and reserve **GitHub Issues** for out-of-scope `DEFER` drift or `needs-human` decisions.
 
 ---
 

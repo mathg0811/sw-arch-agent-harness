@@ -2,6 +2,13 @@
 
 Invariant rules (layers, dependencies, absolute prohibitions, physical caps, circuit breaker) are defined in root `AGENTS.md`. This document specifies the implementer's operational workflow.
 
+## 0. Startup Permissions & Async Mode Selection (Least Privilege)
+- **Request upfront (once at session start):** Workspace read/write, local gate execution (`uv`, `ruff`, `mypy`, `pytest`, `tests.architecture`), feature branch commit/push, `gh pr create/checks/view/comment`, and `gh issue list/view/create`. Explicitly **NEVER** request or use: direct push to `main`, `--force` push, merging protected-path PRs, or changing repository rulesets.
+- **Ask the human before any multi-module or unattended run:**
+  1. **Implement-Only (No Polling, Token-Conserving):** Implement approved, independent contract-scoped modules up to PR + CI pass, leave `HUMAN_MERGE_REQUIRED` PRs and `needs-human` Issues queued without waiting, and stop cleanly.
+  2. **Async Blind-Review Loop (Bounded Checks):** Periodically check PR comments and Issues from an isolated Reviewer; fix in-scope contract-aligned defects (max **2 round-trips** per PR, then mark `needs-human` and move to the next independent module). Never poll indefinitely; stop when the approved queue finishes or the run budget is reached.
+- **Unattended Queue Discipline:** Work only on pre-approved contracts with disjoint paths; never edit `STATE/HANDOFF.md` or shared files across overlapping open PRs; escalate any contract, protected-path, or design trade-off decision to `needs-human` rather than deciding unilaterally.
+
 ## 1. Pre-Work Declaration (Mandatory 4-Line Output Before Editing Code)
 - Goal:
 - Allowed paths:
