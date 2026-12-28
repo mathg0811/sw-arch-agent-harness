@@ -149,6 +149,28 @@ Execute **Slice <N> ONLY** strictly within the allowed paths declared in `STATE/
   - Confirm existing test pass count did not drop and new slice tests pass.
   - Commit / open a small PR for Slice `<N>`, then proceed to Slice `<N+1>` in a fresh session.
 
+### Step 3B — Optional Unattended Sequential Multi-Slice Loop (e.g., Overnight / Away)
+Use this variant instead of Step 3 when the contract save-point commit is locked and you want the agent to run `Slice 2 -> Slice 3 -> Slice 4` sequentially in a fresh session while you are away (local commit per slice, no `git push`):
+
+```text
+Read `AGENTS.md`, `.agents/coder.md`, `contracts/<pipeline_name>.md`, `STATE/MILESTONES.md`, and `STATE/HANDOFF.md`.
+Execute **Slice 2 -> Slice 3 -> Slice 4** sequentially in order on the current feature branch (Mode 1: Implement-Only, no polling, NO `git push`, NO merge).
+
+[Strict Per-Slice Gate & Commit Loop]
+For EACH slice (Slice 2, then Slice 3, then Slice 4):
+1. Output the mandatory 4-line declaration (`Goal / Allowed paths / Contract change / Verification commands`) before editing any file.
+2. Stay strictly within that slice's scope and allowed paths (do NOT mix later slices into the current slice).
+   - At the start of Slice 2, if no local gate script exists yet, create `scripts/check_gates.sh` (running all test suites, available linters, and lightweight checks: no subdirectories under `vars/`, warn/fail >500 lines on newly touched scripts).
+3. Run `./scripts/check_gates.sh` (all test suites). Verify **zero regressions from the recorded baseline** and zero weakened/deleted assertions or unauthorized skips.
+4. ONLY after all checks exit 0: update `STATE/HANDOFF.md` and `STATE/MILESTONES.md`, then make **1 clean local git commit** for that slice (`refactor(<pipeline_name>): complete slice <N> - <summary>`).
+5. Move to the next slice ONLY after the previous slice is committed cleanly.
+
+[Hard Stop Conditions — Circuit Breaker]
+- If the same error/test fails **3 consecutive attempts**, OR if any requirement needs a change to `contracts/<pipeline_name>.md`, **STOP IMMEDIATELY** without committing broken code.
+- Log any out-of-scope drift or blockers in `STATE/HANDOFF.md` (when no Issue CLI is available).
+- On completion or stop, print a concise summary of completed commits, raw final test counts, and any blockers.
+```
+
 ---
 
 ### Step 4 — Optional Blind Review Before Opening/Merging PR (Fresh Read-Only Session)
