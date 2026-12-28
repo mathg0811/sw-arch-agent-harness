@@ -37,6 +37,13 @@ cp "$HARNESS_DIR/STATE/_REFACTORING_MILESTONES_TEMPLATE.md" ./STATE/MILESTONES.m
 cp "$HARNESS_DIR/STATE/HANDOFF.md" ./STATE/HANDOFF.md
 ```
 
+### Replace Missing CI/AST Gates with a Lightweight Local Gate (`check_gates.sh`)
+Prose rules alone degrade over long sessions. Because the Python AST gates and `.github/workflows/ci.yml` are not copied into non-Python or legacy Bitbucket/GitLab repositories, **create a single runnable local gate script (e.g., `scripts/check_gates.sh` or a `Makefile` target)** in Slice 1/2 if no equivalent CI gate exists yet:
+- Run existing test suites (e.g., Python `pytest` + Groovy `./gradlew test` / `mvn test`).
+- Run any installed linters/type-checkers (`ruff`, `flake8`, `mypy`, `npm-groovy-lint`, etc.).
+- Add 2–3 cheap structural checks matching your runtime (e.g., fail if subdirectories are created under Jenkins `vars/`, warn/fail if any newly touched script exceeds 500 lines, fail on hardcoded secrets/tokens).
+- Require every subsequent slice to run `./scripts/check_gates.sh` and paste raw pass output (and wire the same script into a Jenkins/CI PR check stage when available).
+
 ---
 
 ## 2. Mapping 3-Tier Architecture to CI-Pipeline Repositories (e.g., Jenkins Shared Library)
@@ -107,7 +114,7 @@ I have reviewed `STATE/<PIPELINE_NAME>_INVENTORY.md`. Execute **Slice 1 ONLY (Te
 4. Target directory decision: <e.g., approve proposal as written / adjust ...>
 
 [Slice 1 Exit Criteria — Stop After Reporting]
-1. Run existing test suites (`<python_test_cmd>` and `<groovy_test_cmd>`) on the unmodified branch and record exact pass/fail counts as the baseline.
+1. Run existing test suites (`<python_test_cmd>` and `<groovy_test_cmd>`) on the unmodified branch and record exact pass/fail counts as the baseline. If no runnable local gate script exists yet, also propose a minimal `scripts/check_gates.sh` (running tests + available linters + 2–3 structural checks such as no subdirectories under `vars/` and a 500-line cap) to create at the start of Slice 2.
 2. Write/update these 3 documents reflecting the decisions above:
    - `contracts/<pipeline_name>.md`: exact stage flow & I/O, per-project config schema, locked `keep` operational knowledge, and module/adapter boundaries.
    - `STATE/MILESTONES.md`: break implementation into small, independent slices (e.g., Slice 2: config split + unit tests -> Slice 3: Python modules/shared/tests layout -> Slice 4: Groovy `vars/`/`src/`/tests layout, wiring gaps, and ported `keep` behaviors).
@@ -132,7 +139,7 @@ Execute **Slice <N> ONLY** strictly within the allowed paths declared in `STATE/
 [Rules]
 - Output the mandatory 4-line declaration (`Goal / Allowed paths / Contract change / Verification commands`) before editing any file.
 - Do NOT mix work from later slices or modify files outside allowed paths.
-- Preserve all existing test assertions (zero regressions from the recorded baseline) and add unit tests covering Slice <N>.
+- Preserve all existing test assertions (zero regressions from the recorded baseline), add unit tests covering Slice <N>, and run the local gate script (`./scripts/check_gates.sh` or all recorded test/lint commands) pasting raw pass output.
 - If blocked after 3 consecutive failed attempts on the same error, or if a contract change is needed, STOP immediately and report instead of adding workarounds.
 - When all tests pass, update `STATE/HANDOFF.md` for Slice <N+1>, summarize changed files and raw test results, and STOP before merging/pushing (or open a draft PR on `<git_host>` if requested).
 ```
