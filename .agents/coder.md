@@ -26,6 +26,7 @@ Invariant rules (layers, dependencies, absolute prohibitions, physical caps, cir
 2. **Step 2 (Walking Skeleton First -> Implementation & Verification):**
    - **Wire the Walking Skeleton first:** Before implementing internal logic, write `api.py` signature stubs, `flow.py` wiring, and `tests/integration/` skeletons, then run `uv run mypy src tests` to verify cross-module I/O and parameter alignment.
    - Implement `src/<pkg>/modules/<module>/{__init__.py, api.py, _ports.py, _funcs/}` and `tests/contracts/test_<module>_contract.py`, then register the module in `docs/ARCHITECTURE.md`.
+   - **Multi-module continuous execution (when multiple contracts are already approved):** You do NOT need to pause for human confirmation between every module. Start with a green Walking Skeleton commit, then implement each approved module continuously with **1 gate-passing commit per module** on the same feature branch until the initial end-to-end runnable milestone (`integration` / `sil` green) is reached, opening a single reviewable PR. Stop early ONLY if a contract change is unavoidable or the 3-attempt circuit breaker trips.
 
 ## 4. In-Flight Design Discipline & Forbidden Boundaries
 - Obey all prohibitions, physical caps (500 lines under `src/`, complexity, no numbered splits or duplicate helpers), and minimal-change rules in `AGENTS.md` §3–4.

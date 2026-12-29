@@ -55,6 +55,7 @@ Rather than maintaining a separate Auditor role, **a single Reviewer role operat
 3. **Scenario-overfitting pairs:** Hardcoded single-case exception branches paired with dedicated tests that exist only to defend those branches -> propose absorption into general invariants or extraction to caller preprocessing *(Note: behaviors explicitly documented as operationally mandatory in `contracts/<m>.md` or `docs/adr/` MUST NOT be misclassified as overfitting or proposed for removal)*.
 4. **Unnecessary intermediate patching steps (Zero-Base Review):** Cross-check `flow.py` against `docs/ARCHITECTURE.md` §1 (original app purpose) and §3 (key runtime flow) to identify patched-in intermediate stages or pure pass-through modules -> propose merging or removal.
 5. **Duplicated shared logic & boundary erosion:** Duplicated operations across `modules/*/_funcs/` (candidates for `shared/funcs/`), renamed copy-paste code, module bloat, and leaked adapter/I/O logic.
+6. **Rule & documentation scatter:** Active rules duplicated, forked, or hidden outside the canonical sources (`AGENTS.md`, `.agents/`, `contracts/`, `docs/ARCHITECTURE.md`) -> consolidate into the single source of truth and keep `docs/adr/` rationale-only.
 
 ### Return Format (Mode B — Always Wait for Human Decision After Proposal)
 - **Mode:** `Mode B (Scoped Audit / Simplification & Recovery)`
