@@ -28,7 +28,8 @@ Before moving or simplifying any module, write `STATE/LEGACY_INVENTORY.md` catal
 
 ## 3. Role Division & Phase R2 Contract Lock (Coder vs. Reviewer vs. Human)
 - **Coder:** Copies `STATE/_REFACTORING_MILESTONES_TEMPLATE.md` to `STATE/MILESTONES.md` and executes Phase R0 -> R1 -> R2 -> R3 sequentially.
-  - **Phase R2 (Strangler Fig Facade):** To satisfy `CONTRACT_SPEC_ALIGNMENT` before Phase R3 internal cleanup, create `contracts/<m>.md`, a **thin `src/<pkg>/modules/<m>/api.py` facade delegating to the legacy implementation**, and characterization tests in `tests/contracts/test_<m>_contract.py` marked `@pytest.mark.contract`.
+  - **Approved Contract Supersedes Legacy Code (Both Path A & Path B):** Once the new architecture and `contracts/<m>.md` are approved by a human (with all `keep` operational knowledge from `STATE/LEGACY_INVENTORY.md` incorporated), prior legacy contracts, architecture, and implementations become **reference material only — never a source of truth**. Inside approved modules, you do NOT need to preserve polluted legacy code line-by-line; rewrite internals cleanly to satisfy the approved contract and tests.
+  - **Phase R2 (Strangler Fig Facade — when migrating incrementally):** When locking contracts ahead of Phase R3 cleanup, create `contracts/<m>.md`, a **thin `src/<pkg>/modules/<m>/api.py` facade delegating to the legacy implementation** (or clean contract-conforming implementation if rebuilding directly), and characterization/contract tests in `tests/contracts/test_<m>_contract.py` marked `@pytest.mark.contract`.
 - **Reviewer (Mode B):** Audits each Phase's deliverables (macro boundaries, `STATE/LEGACY_INVENTORY.md` completeness, contract/characterization alignment) and blocks premature micro code edits before the prior Phase is approved.
 - **Three mandatory human checkpoints:**
   1. **Contract approval:** Does the contract reflect real domain requirements?
