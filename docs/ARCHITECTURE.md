@@ -37,7 +37,14 @@ apps/sample_app/main.py  [Load immutable AppConfig & assemble adapter once at st
 - **Dependencies (enforced by `tests/architecture/test_boundaries.py`):** No direct `modules <-> adapters` imports, no `modules`/`adapters` -> `apps`, no `shared` -> upper layers, no circular module dependencies, and no `apps`/other modules -> `modules/*/_*`.
 - **Configuration & Environment Variables:** Load config files (with `schema_version` validation) and environment variables ONLY in `apps/<app>/config.py`, validate Fail-Fast into an immutable `AppConfig`, and inject downstream (`os.environ`/`os.getenv` banned in `modules/`, `adapters/`, and `shared/`).
 - **Structured Logging & Error Boundaries:** `shared/logging.py` provides a zero-dependency structured JSON logger as the default option (swappable with `structlog`/OpenTelemetry per project). Structured events are emitted at `apps/` (start/complete/fail) and `adapters/` (external call boundaries). Direct `print()` calls in `modules/` and `shared/` are blocked, and exceptions MUST propagate upstream without being swallowed.
-- **External I/O Isolation:** DB, network, subprocess, and file I/O reside exclusively in `adapters/` (and config file reading in `apps/*/config.py`); direct external I/O is blocked in `modules/`, `shared/`, and `apps/*/flow.py`.
+- **External I/O Isolation & 4-Tier Dependency Boundary:** Keep the application core small by adopting proven standard libraries behind independent contracts rather than reimplementing low-level primitives; spin out large independent subsystems into standalone Git apps consumed via adapters.
+
+| Tier | Examples | Rule | Boundary Notes |
+| :--- | :--- | :--- | :--- |
+| **1. Contracts, Shared Core & Config** | `contracts/`, `shared/`, `api.py` signatures, YAML/JSON config | Stdlib + neutral numeric/data primitives only | NEVER leak `torch.Tensor`, `cv2`, `onnxruntime`, or cloud SDK objects across boundaries |
+| **2. Market-Standard Pure Compute** | `numpy`, `scipy`, pure `cv2` math/image ops (`resize`, `warpAffine`, `cvtColor`) | Use directly inside `modules/*/_funcs/` (no adapter wrapper) | Keep I/O APIs of the same library (e.g., `cv2.VideoCapture`, `imread`, `VideoWriter`) in Tier 4 (`adapters/`) |
+| **3. Single-Module Heavy Frameworks** | `torch` or specialized solver used by **1 module only** | Module itself is the replacement unit (no extra adapter layer) | Required: (a) unexposed in public contracts, (b) isolated via optional extras/packages, (c) promote to Tier 4 if a 2nd module needs it |
+| **4. Shared / Stateful / I/O / External Apps** | `onnxruntime`, DB/HTTP/file/hardware I/O, `cv2.VideoCapture`, separate Git apps | MUST reside in `adapters/` and be injected via `_ports.py` | Config file loading remains allowed in `apps/*/config.py`; direct I/O blocked in `modules/`, `shared/`, and `apps/*/flow.py` |
 - **Resource Lifecycle & Timeouts:** Heavy adapters and model runtimes are assembled once at the app entry point and injected rather than instantiated per request. Specific resource-teardown patterns and timeout policies belong to each concrete app's requirements and are deliberately not over-prescribed in the base template.
 - **Physical Brakes:** Under `src/`, single file <= 500 lines, function complexity (`C901<=10`, `PLR0912<=12`, `PLR0913<=6`, `PLR0915<=50`), numbered split filenames (`part_0.py`, etc.), and duplicate helper functions are mechanically blocked.
 
@@ -48,3 +55,4 @@ apps/sample_app/main.py  [Load immutable AppConfig & assemble adapter once at st
   - `docs/adr/0001-package-namespace-and-port-isolation.md`
   - `docs/adr/0002-architecture-gate-scope-and-false-positive-boundaries.md`
   - `docs/adr/0003-tiered-merge-policy-and-h1-closure.md`
+  - `docs/adr/0004-external-dependency-tiers-and-adapter-boundaries.md`

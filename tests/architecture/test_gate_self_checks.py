@@ -852,3 +852,15 @@ def test_issue19_allows_pure_stdlib_and_verifies_contract_metadata(tmp_path: Pat
     assert any("SemVer" in msg for msg in meta_issues)
     assert any("MadeUpError" in msg for msg in meta_issues)
     assert any("param_types" in msg for msg in meta_issues)
+
+
+def test_allows_pep561_py_typed_file_at_pkg_root_and_rejects_dir(tmp_path: Path) -> None:
+    pkg_root = _init_minimal_valid_repo(tmp_path)
+    marker = pkg_root / "py.typed"
+    marker.write_text("", encoding="utf-8")
+    assert check_src_layout_allowlist(tmp_path) == []
+
+    marker.unlink()
+    marker.mkdir()
+    issues = check_src_layout_allowlist(tmp_path)
+    assert any("py.typed" in msg for msg in issues)
