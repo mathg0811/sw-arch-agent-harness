@@ -24,6 +24,7 @@ src/<pkg>/                       # Single package namespace (prevents cross-proj
 | `sample_adapter` | `Adapter` | (Reference) Simulates external runtime/I/O boundary and returns `AdapterInferenceResult` | — (structural match) | `shared` |
 
 ## 3. Key Runtime Flow
+> **Multi-flow / multi-app projects:** Do NOT split architecture docs per flow or interface. Keep every app flow (e.g., Data / Train / Runtime / Eval) and the names of cross-flow handoff artifacts here in §3 as the single top-level map, without duplicating field-level schemas (which live in `contracts/_shared.md` and `contracts/<mod>.md`).
 ```text
 apps/sample_app/main.py  [Load immutable AppConfig & assemble adapter once at startup (build_default_adapter)]
    └─▶ apps/sample_app/flow.py  [Pass injected adapter and input to module]
