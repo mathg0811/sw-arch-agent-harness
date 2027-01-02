@@ -17,7 +17,7 @@
 ## R0 — Path Selection & Investigation Scope Lock
 - **Exit Criteria:**
   - [ ] Assess whether end-to-end app runtime flow is explainable -> select Path A (In-Place) or Path B (separated Discovery/Implementation sessions)
-  - [ ] (If Path A) Place legacy code inside `src/<pkg>/modules/<legacy_mod>/`, add temporary per-module `mypy`/`ruff` overrides in `pyproject.toml`, fix non-baselinable violations (`SRC_LAYOUT_ALLOWLIST`, `TEST_INTEGRITY`, `NO_SHADOW_TOOL_CONFIGS`, `NO_UTF8_BOM`), run `uv run python -m tests.architecture.baseline --generate`, and obtain human PR approval with all CI gates green
+  - [ ] (If Path A) Place legacy code inside `src/<pkg>/modules/<legacy_mod>/`, add temporary per-module `mypy` (`ignore_errors = true` + `untyped_calls_exclude` for legacy targets called by Phase R2 typed facades) and `ruff` overrides in `pyproject.toml`, fix non-baselinable violations (`SRC_LAYOUT_ALLOWLIST`, `TEST_INTEGRITY`, `NO_SHADOW_TOOL_CONFIGS`, `NO_UTF8_BOM`), run `uv run python -m tests.architecture.baseline --generate`, and obtain human PR approval with all CI gates green
 
 ## R1 — Macro Boundary Map & Operational Knowledge Preservation (NO Micro Code Edits)
 - **Coder executes / Reviewer Mode B audits / Human approves:**

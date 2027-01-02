@@ -6,7 +6,12 @@ All `contracts/<module>.md` files follow the shared conventions below. Do not du
 - **Time:** MUST use explicit suffixes — `float` seconds (`_s`) or `int` milliseconds (`_ms`). Whenever clock semantics matter, **distinguish wall-clock time (`_utc_ms`) from monotonic time (`_mono_ms`)**.
 - **Angles:** Radians (`_rad`) by default; degrees MUST carry an explicit `_deg` suffix.
 - **Length / Coordinate Systems:** MUST specify meters (`_m`) or normalized/pixels (`_px`). Domains with multiple coordinate frames MUST specify the **reference frame (`frame_id`, e.g., camera vs. world)** in the contract.
-- **Image / Tensor Layouts:** Contracts MUST specify channel order (`RGB` vs. `BGR`), axis order (`HWC` vs. `CHW`), indexing convention (`0-based` vs. `1-based`), and `dtype`.
+- **Project-Baseline Primitives & Data Layout Invariants:** Contracts, `shared/`, and module interfaces outside `_funcs/` (`api.py`, `_ports.py`, `__init__.py`) use stdlib and neutral data primitives by default. A domain project MAY opt in a market-standard data primitive library (e.g., `numpy`, `pyarrow`) as a **Project-Baseline Primitive** ONLY when: (1) rationale and approval are recorded in `docs/ARCHITECTURE.md` and an ADR, (2) the library is registered in protected `tests/architecture/_checks.py` (`PROJECT_BASELINE_SHARED_IMPORTS`), and (3) every contract using it specifies **mutability/ownership** (callers' arrays/buffers MUST NOT be mutated in place unless explicitly contracted) plus invariants for its data kind:
+  - **Arrays:** `shape`, `dtype`, and axis meaning.
+  - **Images:** array invariants plus channel order (`RGB` vs. `BGR`) and axis order (`HWC` vs. `CHW`).
+  - **Tables:** column schema, nullability, and units.
+  - **Indexing convention (`0-based` vs. `1-based`):** required only when indices cross the boundary.
+  Internal compute acceleration (e.g., GPU tensors, C++/CUDA compute kernels) remains unrestricted inside `modules/*/_funcs/`; stateful runtimes and inference sessions belong behind `adapters/` per Tier 4.
 - **NaN / Inf:** Every floating-point input MUST raise `InvalidInputError` on `NaN` or `Inf` unless explicitly permitted by the contract.
 - **Shared Cross-Module Boundary DTOs:** Core boundary data structures passed between two or more modules MUST be defined once in `src/<pkg>/shared/types.py` rather than duplicated per module, preventing parameter and type drift.
 
@@ -22,7 +27,7 @@ All `contracts/<module>.md` files follow the shared conventions below. Do not du
 - Config (YAML/JSON), result, cache, and checkpoint files persisted to disk or exchanged externally MUST declare a top-level **`schema_version`** field.
 - **Cross-Flow Boundary Artifacts & Shared DTO Ownership:**
   - For apps/modules within the **same package**, shared DTO **fields/types** live in `src/<pkg>/shared/types.py` only; `contracts/_shared.md` documents only shared **semantics, units, and versioning rules** (never duplicate field lists here).
-  - For **separate repositories/apps** exchanging persisted or wire artifacts (e.g., `DatasetManifest`, `ModelManifest`), define one versioned schema contract (`schema_version`) and reference it by name in `docs/ARCHITECTURE.md` and `contracts/<mod>.md` without duplication.
+  - For **separate repositories/apps** exchanging persisted or wire artifacts (e.g., `DatasetManifest`, `ModelManifest`), define one versioned schema contract (`schema_version`) under `contracts/schemas/` (keeping it protected without colliding with top-level module `contracts/*.md`) and reference it by name in `docs/ARCHITECTURE.md` and `contracts/<mod>.md` without duplication.
 - When a format evolves, provide either an **explicit migration path** for older versions or a **clear version-mismatch `InvalidInputError`** (silently overwriting with defaults is prohibited).
 
 ## 4. Shared Non-Functional Rules

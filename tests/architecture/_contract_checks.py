@@ -6,7 +6,12 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
-from tests.architecture._checks import SKIP_DIRS, dir_has_py_files, find_package_root
+from tests.architecture._checks import (
+    dir_has_py_files,
+    find_package_root,
+    is_skipped_rel_path,
+    read_utf8_text,
+)
 
 _JSON_BLOCK_RE = re.compile(r"```json\s*(\{.*?\})\s*```", re.DOTALL)
 _SEMVER_RE = re.compile(r"^\d+\.\d+\.\d+$")
@@ -24,7 +29,10 @@ class _ApiFunctionInfo:
 
 
 def _extract_dunder_all(init_file: Path) -> set[str] | None:
-    tree = ast.parse(init_file.read_text(encoding="utf-8"), filename=str(init_file))
+    text = read_utf8_text(init_file)
+    if text is None:
+        return None
+    tree = ast.parse(text, filename=str(init_file))
     for node in tree.body:
         if not isinstance(node, ast.Assign):
             continue
@@ -196,11 +204,11 @@ def _verify_api_dataclasses(
         return []
     actual_dc = _extract_dataclass_fields(tree)
     if shared_types_file.exists():
-        shared_tree = ast.parse(
-            shared_types_file.read_text(encoding="utf-8"), filename=str(shared_types_file)
-        )
-        for cls_name, fields in _extract_dataclass_fields(shared_tree).items():
-            actual_dc.setdefault(cls_name, fields)
+        shared_text = read_utf8_text(shared_types_file)
+        if shared_text is not None:
+            shared_tree = ast.parse(shared_text, filename=str(shared_types_file))
+            for cls_name, fields in _extract_dataclass_fields(shared_tree).items():
+                actual_dc.setdefault(cls_name, fields)
     violations: list[str] = []
     for cls_name, expected_fields in spec_dc.items():
         if cls_name not in actual_dc:
@@ -216,7 +224,10 @@ def _verify_api_dataclasses(
 
 
 def _parse_contract_spec(contract_file: Path) -> dict[str, object] | None:
-    match = _JSON_BLOCK_RE.search(contract_file.read_text(encoding="utf-8"))
+    text = read_utf8_text(contract_file)
+    if text is None:
+        return None
+    match = _JSON_BLOCK_RE.search(text)
     if not match:
         return None
     data = json.loads(match.group(1))
@@ -226,9 +237,10 @@ def _parse_contract_spec(contract_file: Path) -> dict[str, object] | None:
 def _extract_shared_error_names(shared_errors_file: Path) -> set[str] | None:
     if not shared_errors_file.exists():
         return None
-    tree = ast.parse(
-        shared_errors_file.read_text(encoding="utf-8"), filename=str(shared_errors_file)
-    )
+    text = read_utf8_text(shared_errors_file)
+    if text is None:
+        return None
+    tree = ast.parse(text, filename=str(shared_errors_file))
     return {node.name for node in tree.body if isinstance(node, ast.ClassDef)}
 
 
@@ -261,7 +273,42 @@ def _verify_contract_metadata(
     return violations
 
 
+def _verify_contract_api_file(
+    mod_rel: Path,
+    mod_name: str,
+    api_file: Path,
+    shared_types_file: Path,
+    spec: dict[str, object],
+    protected: set[str],
+) -> list[str]:
+    api_text = read_utf8_text(api_file)
+    if api_text is None:
+        return []
+    api_tree = ast.parse(api_text, filename=str(api_file))
+    violations: list[str] = []
+    violations.extend(_verify_api_functions(mod_rel, mod_name, api_tree, spec))
+    violations.extend(_verify_api_dataclasses(mod_rel, api_tree, spec, shared_types_file))
+    violations.extend(_check_public_symbol_reassignment(api_tree, mod_rel, protected))
+    return violations
+
+
+def _verify_contract_test_file(repo_root: Path, test_file: Path) -> list[str]:
+    test_text = read_utf8_text(test_file)
+    if test_text is None:
+        return []
+    test_tree = ast.parse(test_text, filename=str(test_file))
+    test_fns = [
+        n.name for n in test_tree.body
+        if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name.startswith("test_")
+    ]
+    if not test_fns:
+        return [f"{test_file.relative_to(repo_root)}: contains 0 test_* functions"]
+    return []
+
+
 def _verify_single_contract(repo_root: Path, pkg_root: Path, contract_file: Path) -> list[str]:
+    if read_utf8_text(contract_file) is None:
+        return []
     mod_name = contract_file.stem
     spec = _parse_contract_spec(contract_file)
     if spec is None:
@@ -299,20 +346,13 @@ def _verify_single_contract(repo_root: Path, pkg_root: Path, contract_file: Path
             f"!= contract exports {sorted(expected_exports)}"
         )
 
-    api_tree = ast.parse(api_file.read_text(encoding="utf-8"), filename=str(api_file))
-    shared_types_file = pkg_root / "shared" / "types.py"
-    violations.extend(_verify_api_functions(mod_rel, mod_name, api_tree, spec))
-    violations.extend(_verify_api_dataclasses(mod_rel, api_tree, spec, shared_types_file))
     protected = set(expected_exports) if isinstance(expected_exports, list) else set()
-    violations.extend(_check_public_symbol_reassignment(api_tree, mod_rel, protected))
-
-    test_tree = ast.parse(test_file.read_text(encoding="utf-8"), filename=str(test_file))
-    test_fns = [
-        n.name for n in test_tree.body
-        if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name.startswith("test_")
-    ]
-    if not test_fns:
-        violations.append(f"{test_file.relative_to(repo_root)}: contains 0 test_* functions")
+    violations.extend(
+        _verify_contract_api_file(
+            mod_rel, mod_name, api_file, pkg_root / "shared" / "types.py", spec, protected
+        )
+    )
+    violations.extend(_verify_contract_test_file(repo_root, test_file))
     return violations
 
 
@@ -419,10 +459,13 @@ def _inspect_test_weakening(tree: ast.Module, rel: Path, allow_skip: bool) -> li
 def _inspect_conftest_files(repo_root: Path) -> list[str]:
     violations: list[str] = []
     for path in sorted(repo_root.rglob("conftest.py")):
-        if any(part in SKIP_DIRS for part in path.parts):
+        if is_skipped_rel_path(path, repo_root):
             continue
         rel = path.relative_to(repo_root)
-        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        text = read_utf8_text(path)
+        if text is None:
+            continue
+        tree = ast.parse(text, filename=str(path))
         for stmt in tree.body:
             if isinstance(stmt, ast.Assign):
                 if any(isinstance(t, ast.Name) and t.id == "pytest_plugins" for t in stmt.targets):
@@ -453,7 +496,10 @@ def check_test_integrity(repo_root: Path) -> list[str]:
             if "__pycache__" in py_file.parts:
                 continue
             rel = py_file.relative_to(repo_root)
-            tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=str(py_file))
+            text = read_utf8_text(py_file)
+            if text is None:
+                continue
+            tree = ast.parse(text, filename=str(py_file))
             violations.extend(_inspect_test_weakening(tree, rel, allow_skip))
             if py_file.name.startswith("test_"):
                 violations.extend(_check_function_markers(tree, rel, marker))
