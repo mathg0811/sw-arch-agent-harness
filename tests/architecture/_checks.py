@@ -466,28 +466,22 @@ def check_no_private_module_imports(repo_root: Path) -> list[str]:
     return [f.message for f in check_no_private_module_imports_findings(repo_root)]
 
 
-def _find_cycles(graph: dict[str, set[str]]) -> list[str]:
-    visited: set[str] = set()
-    stack: list[str] = []
-    cycles: list[str] = []
+def _find_cyclic_edges(graph: dict[str, set[str]]) -> list[str]:
+    """Return every import edge that lies on a cycle, independent of traversal order."""
 
-    def dfs(node: str) -> None:
-        visited.add(node)
-        stack.append(node)
-        for nxt in sorted(graph[node]):
-            if nxt in stack:
-                cycle = stack[stack.index(nxt):]
-                pivot = cycle.index(min(cycle))
-                ordered = cycle[pivot:] + cycle[:pivot]
-                cycles.append(" -> ".join([*ordered, ordered[0]]))
-            elif nxt not in visited:
-                dfs(nxt)
-        stack.pop()
+    def reaches(start: str, goal: str) -> bool:
+        seen: set[str] = set()
+        pending = [start]
+        while pending:
+            node = pending.pop()
+            if node == goal:
+                return True
+            if node not in seen:
+                seen.add(node)
+                pending.extend(graph[node])
+        return False
 
-    for node in sorted(graph):
-        if node not in visited:
-            dfs(node)
-    return cycles
+    return [f"{a} -> {b}" for a in sorted(graph) for b in sorted(graph[a]) if reaches(b, a)]
 
 
 def check_no_module_cycles_findings(repo_root: Path) -> list[GateFinding]:
@@ -516,10 +510,10 @@ def check_no_module_cycles_findings(repo_root: Path) -> list[GateFinding]:
                     graph[current].add(peer)
     return [
         GateFinding(
-            fingerprint=make_finding_key("modules", "MODULE_CYCLE", cycle),
-            message=cycle,
+            fingerprint=make_finding_key("modules", "MODULE_CYCLE", edge),
+            message=f"cyclic module import edge: {edge}",
         )
-        for cycle in _find_cycles(graph)
+        for edge in _find_cyclic_edges(graph)
     ]
 
 

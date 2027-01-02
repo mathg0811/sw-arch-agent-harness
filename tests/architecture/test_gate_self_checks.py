@@ -1218,14 +1218,13 @@ def test_pr36_partial_cleanup_of_noqa_codes_and_unknown_errors_tightens_baseline
 
 
 def test_pr36_cycle_baseline_key_independent_of_traversal_order(tmp_path: Path) -> None:
-    pkg_root = _init_minimal_valid_repo(tmp_path)
-    _write(pkg_root / "modules" / "lega" / "__init__.py", "__all__ = []\n")
-    _write(pkg_root / "modules" / "lega" / "api.py", f"from {PKG}.modules import legb\n")
-    _write(pkg_root / "modules" / "legb" / "__init__.py", "__all__ = []\n")
-    _write(pkg_root / "modules" / "legb" / "api.py", f"from {PKG}.modules import lega\n")
-    for mod in ("lega", "legb"):
+    def _add_mod(name: str, imports: tuple[str, ...]) -> None:
+        pkg_root = tmp_path / "src" / PKG
+        _write(pkg_root / "modules" / name / "__init__.py", "__all__ = []\n")
+        body = "\n".join(f"from {PKG}.modules import {dep}" for dep in imports) + "\n"
+        _write(pkg_root / "modules" / name / "api.py", body)
         spec: dict[str, object] = {
-            "module": mod,
+            "module": name,
             "version": "1.0.0",
             "exports": [],
             "functions": {
@@ -1233,29 +1232,29 @@ def test_pr36_cycle_baseline_key_independent_of_traversal_order(tmp_path: Path) 
             },
             "errors": [],
         }
-        _write(tmp_path / "contracts" / f"{mod}.md", f"# {mod}\n```json\n{json.dumps(spec)}\n```\n")
+        _write(
+            tmp_path / "contracts" / f"{name}.md",
+            f"# {name}\n```json\n{json.dumps(spec)}\n```\n",
+        )
+
+    _init_minimal_valid_repo(tmp_path)
+    # Overlapping cycles: lb <-> lc, lb <-> ld, lc -> ld
+    _add_mod("lb", ("lc", "ld"))
+    _add_mod("lc", ("lb", "ld"))
+    _add_mod("ld", ("lb",))
 
     assert baseline_main(["--generate", str(tmp_path)]) == 0
     raw = json.loads((tmp_path / BASELINE_REL_PATH).read_text(encoding="utf-8"))
-    assert list(raw["gates"]["NO_MODULE_CIRCULAR_DEPENDENCY"]) == [
-        "modules | MODULE_CYCLE | lega -> legb -> lega"
-    ]
-
-    # Adding an earlier-sorted module 'aaa' importing 'legb' must NOT rename the cycle key
-    _write(pkg_root / "modules" / "aaa" / "__init__.py", "__all__ = []\n")
-    _write(pkg_root / "modules" / "aaa" / "api.py", f"from {PKG}.modules import legb\n")
-    spec_aaa: dict[str, object] = {
-        "module": "aaa",
-        "version": "1.0.0",
-        "exports": [],
-        "functions": {
-            "noop": {"params": [], "param_types": {}, "defaults": {}, "returns": "None"}
-        },
-        "errors": [],
+    assert set(raw["gates"]["NO_MODULE_CIRCULAR_DEPENDENCY"]) == {
+        "modules | MODULE_CYCLE | lb -> lc",
+        "modules | MODULE_CYCLE | lb -> ld",
+        "modules | MODULE_CYCLE | lc -> lb",
+        "modules | MODULE_CYCLE | lc -> ld",
+        "modules | MODULE_CYCLE | ld -> lb",
     }
-    _write(tmp_path / "contracts" / "aaa.md", f"# aaa\n```json\n{json.dumps(spec_aaa)}\n```\n")
-    assert check_no_module_cycles(tmp_path) == ["lega -> legb -> lega"]
-    # Verify evaluation against baseline reports zero unbaselined cycle violations
+
+    # Adding an unrelated earlier-sorted module 'aaa' importing 'ld' creates NO new cycle key
+    _add_mod("aaa", ("ld",))
     cycle_spec = next(s for s in GATE_REGISTRY if s.gate_id == "NO_MODULE_CIRCULAR_DEPENDENCY")
     baseline = load_baseline(tmp_path, valid_gate_ids=frozenset(s.gate_id for s in GATE_REGISTRY))
     assert (
@@ -1263,3 +1262,23 @@ def test_pr36_cycle_baseline_key_independent_of_traversal_order(tmp_path: Path) 
         .unbaselined
         == []
     )
+
+    # Removing an import edge creates NO new cycle finding and prunes monotonically
+    _add_mod("lc", ("lb",))
+    assert (
+        evaluate_gate_findings(cycle_spec.gate_id, cycle_spec.run_findings(tmp_path), baseline)
+        .unbaselined
+        == []
+    )
+    assert baseline_main(["--prune", str(tmp_path)]) == 0
+    raw_after = json.loads((tmp_path / BASELINE_REL_PATH).read_text(encoding="utf-8"))
+    assert "modules | MODULE_CYCLE | lc -> ld" not in raw_after["gates"][
+        "NO_MODULE_CIRCULAR_DEPENDENCY"
+    ]
+
+    # Adding a brand-new edge inside the cycle IS reported as unbaselined
+    _add_mod("ld", ("lb", "lc"))
+    unbaselined = evaluate_gate_findings(
+        cycle_spec.gate_id, cycle_spec.run_findings(tmp_path), baseline
+    ).unbaselined
+    assert any("ld -> lc" in msg for msg in unbaselined)
