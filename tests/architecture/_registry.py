@@ -44,8 +44,9 @@ GATE_REGISTRY: tuple[GateSpec, ...] = (
         gate_id="LAYER_BOUNDARIES",
         check=check_layer_boundaries,
         remediation=(
-            "Follow allowed dependency directions (apps -> modules / adapters -> shared) and "
-            "do not import local repo-root packages or modules."
+            "Follow allowed dependency directions (apps -> modules / adapters -> shared), "
+            "do not import local repo-root packages/modules, and keep shared/ limited to "
+            "stdlib or human-approved PROJECT_BASELINE_SHARED_IMPORTS."
         ),
     ),
     GateSpec(

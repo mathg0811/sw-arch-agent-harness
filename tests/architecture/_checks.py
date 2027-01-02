@@ -2,9 +2,13 @@ from __future__ import annotations
 
 import ast
 import re
+import sys
 from pathlib import Path
 
 ALLOWED_LAYERS = frozenset({"apps", "modules", "adapters", "shared"})
+# Opt-in market-standard data primitive libraries permitted in src/<pkg>/shared/
+# (e.g., {"numpy"} for Vision/AI after ADR approval and contracts/_shared.md invariants).
+PROJECT_BASELINE_SHARED_IMPORTS: frozenset[str] = frozenset()
 SKIP_DIRS = frozenset(
     {
         ".venv",
@@ -274,6 +278,15 @@ def _collect_root_local_modules(repo_root: Path) -> set[str]:
     return local_names
 
 
+def _is_allowed_shared_external(root_pkg: str) -> bool:
+    return (
+        not root_pkg
+        or root_pkg == "shared"
+        or root_pkg in sys.stdlib_module_names
+        or root_pkg in PROJECT_BASELINE_SHARED_IMPORTS
+    )
+
+
 def check_layer_boundaries(repo_root: Path) -> list[str]:
     pkg_root = find_package_root(repo_root)
     if pkg_root is None:
@@ -299,6 +312,11 @@ def check_layer_boundaries(repo_root: Path) -> list[str]:
                 elif root_pkg in root_locals:
                     violations.append(
                         f"{rel}:{lineno}: forbidden repo-root local import '{target}'"
+                    )
+                elif layer == "shared" and not _is_allowed_shared_external(root_pkg):
+                    violations.append(
+                        f"{rel}:{lineno}: third-party/framework import '{target}' forbidden in "
+                        f"shared/ (only stdlib or PROJECT_BASELINE_SHARED_IMPORTS allowed)"
                     )
     return violations
 

@@ -5,6 +5,9 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
+import tests.architecture._checks as arch_checks
 from tests.architecture.__main__ import main as arch_main
 from tests.architecture._baseline import (
     BASELINE_REL_PATH,
@@ -864,3 +867,83 @@ def test_allows_pep561_py_typed_file_at_pkg_root_and_rejects_dir(tmp_path: Path)
     marker.mkdir()
     issues = check_src_layout_allowlist(tmp_path)
     assert any("py.typed" in msg for msg in issues)
+
+
+# --- Issues #27 & #29: CP949-safe contract/test checks & shared/ framework import allowlist ---
+
+
+def test_issue27_cp949_in_tests_and_contracted_files_reports_path_without_crash(
+    tmp_path: Path,
+) -> None:
+    pkg_root = _init_minimal_valid_repo(tmp_path)
+    cp949_bytes = b"# \xc7\xd1\xb1\xdb\ndef test_demo() -> None:\n    assert True\n"
+    unit_file = tmp_path / "tests" / "unit" / "test_cp949.py"
+    unit_file.parent.mkdir(parents=True, exist_ok=True)
+    unit_file.write_bytes(cp949_bytes)
+
+    conftest_file = tmp_path / "tests" / "conftest.py"
+    conftest_file.write_bytes(b"# \xc7\xd1\xb1\xdb\n")
+
+    api_file = pkg_root / "modules" / "legacy" / "api.py"
+    api_file.write_bytes(b"# \xc7\xd1\xb1\xdb\ndef run() -> int:\n    return 1\n")
+
+    contract_test = tmp_path / "tests" / "contracts" / "test_legacy_contract.py"
+    contract_test.write_bytes(cp949_bytes)
+
+    # None of the AST checks or standalone runner may crash with UnicodeDecodeError
+    assert arch_main([str(tmp_path)]) == 1
+    bom_issues = check_no_utf8_bom(tmp_path)
+    assert any("test_cp949.py" in msg and "UTF-8" in msg for msg in bom_issues)
+    assert any("conftest.py" in msg and "UTF-8" in msg for msg in bom_issues)
+    assert any("api.py" in msg and "UTF-8" in msg for msg in bom_issues)
+    assert any("test_legacy_contract.py" in msg and "UTF-8" in msg for msg in bom_issues)
+
+
+def test_issue29_blocks_framework_imports_in_shared_and_supports_baseline_opt_in(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    pkg_root = _init_minimal_valid_repo(tmp_path)
+    shared_types = pkg_root / "shared" / "types.py"
+    _write(
+        shared_types,
+        (
+            "from __future__ import annotations\n"
+            "from dataclasses import dataclass\n"
+            "import math\n\n"
+            "@dataclass(frozen=True)\n"
+            "class Point:\n"
+            "    x_m: float = math.pi\n"
+        ),
+    )
+    assert check_layer_boundaries(tmp_path) == []
+
+    # Default policy blocks framework and unapproved third-party imports in shared/
+    _write(
+        shared_types,
+        (
+            "from __future__ import annotations\n"
+            "from torch import Tensor\n"
+            "import cv2\n"
+            "import numpy as np\n"
+            "_ = (Tensor, cv2, np)\n"
+        ),
+    )
+    issues = check_layer_boundaries(tmp_path)
+    assert any("torch.Tensor" in msg and "shared/" in msg for msg in issues)
+    assert any("cv2" in msg and "shared/" in msg for msg in issues)
+    assert any("numpy" in msg and "shared/" in msg for msg in issues)
+    assert arch_main([str(tmp_path)]) == 1
+
+    # Opting in a Project-Baseline Primitive allows only that library while still blocking others
+    monkeypatch.setattr(arch_checks, "PROJECT_BASELINE_SHARED_IMPORTS", frozenset({"numpy"}))
+    opted_issues = check_layer_boundaries(tmp_path)
+    assert any("torch.Tensor" in msg for msg in opted_issues)
+    assert any("cv2" in msg for msg in opted_issues)
+    assert not any("numpy" in msg for msg in opted_issues)
+
+    _write(
+        shared_types,
+        "from __future__ import annotations\nimport numpy as np\n_ = np\n",
+    )
+    assert check_layer_boundaries(tmp_path) == []
