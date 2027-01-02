@@ -6,7 +6,7 @@ from pathlib import Path
 
 from tests.architecture._baseline import (
     BaselineSchemaError,
-    evaluate_gate_violations,
+    evaluate_gate_findings,
     load_baseline,
 )
 from tests.architecture._config import ArchHarnessConfigError, load_arch_config
@@ -46,8 +46,8 @@ def main(argv: list[str] | None = None) -> int:
     failures: list[str] = []
     stale_entries: list[str] = []
     for spec in GATE_REGISTRY:
-        raw_violations = spec.check(target_root)
-        evaluation = evaluate_gate_violations(spec.gate_id, raw_violations, baseline)
+        findings = spec.run_findings(target_root)
+        evaluation = evaluate_gate_findings(spec.gate_id, findings, baseline)
         if evaluation.unbaselined:
             failures.append(format_gate_failure(spec, evaluation.unbaselined))
         stale_entries.extend(evaluation.stale_entries)

@@ -12,6 +12,12 @@
 ## 3. Independent Verification Evidence (Anti-Tautology Check)
 > Do not rely solely on green checks; provide at least 1 concrete line of independent input -> expected output/error verification rather than tests mirroring implementation logic.
 - **Representative input -> expected output / error verified:**
+- **Whole-invariant self-check (`N/A` allowed when no cross-cutting invariant changed):**
+
+  | Invariant | How all matching cases were found | Failed before -> passes after | Not verified |
+  | :--- | :--- | :--- | :--- |
+  |  |  |  |  |
+
 - **Local gate results:**
   - [ ] `uv run python -m tests.architecture`
   - [ ] `uv run ruff check src tests`

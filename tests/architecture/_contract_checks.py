@@ -7,9 +7,11 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from tests.architecture._checks import (
+    GateFinding,
     dir_has_py_files,
     find_package_root,
     is_skipped_rel_path,
+    make_finding_key,
     read_utf8_text,
 )
 
@@ -98,34 +100,56 @@ def _extract_dataclass_fields(tree: ast.Module) -> dict[str, list[str]]:
     return classes
 
 
+def _cf_finding(rel_path: str | Path, rule_id: str, target: str, message: str) -> GateFinding:
+    return GateFinding(fingerprint=make_finding_key(rel_path, rule_id, target), message=message)
+
+
 def _check_public_symbol_reassignment(
     tree: ast.Module,
     mod_rel: Path,
     protected_names: set[str],
-) -> list[str]:
+) -> list[GateFinding]:
     seen_defs: set[str] = set()
-    violations: list[str] = []
+    findings: list[GateFinding] = []
+    api_rel = f"{mod_rel.as_posix()}/api.py"
     for stmt in tree.body:
         if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
             if stmt.name in protected_names:
                 if stmt.name in seen_defs:
-                    violations.append(
-                        f"{mod_rel}/api.py:{stmt.lineno}: duplicate definition of '{stmt.name}'"
+                    findings.append(
+                        _cf_finding(
+                            api_rel,
+                            "DUPLICATE_SYMBOL",
+                            stmt.name,
+                            f"{mod_rel}/api.py:{stmt.lineno}: "
+                            f"duplicate definition of '{stmt.name}'",
+                        )
                     )
                 seen_defs.add(stmt.name)
         elif isinstance(stmt, ast.Assign):
             for tgt in stmt.targets:
                 if isinstance(tgt, ast.Name) and tgt.id in protected_names:
-                    violations.append(
-                        f"{mod_rel}/api.py:{stmt.lineno}: reassignment of public symbol '{tgt.id}'"
+                    findings.append(
+                        _cf_finding(
+                            api_rel,
+                            "REASSIGNED_SYMBOL",
+                            tgt.id,
+                            f"{mod_rel}/api.py:{stmt.lineno}: "
+                            f"reassignment of public symbol '{tgt.id}'",
+                        )
                     )
         elif isinstance(stmt, (ast.AnnAssign, ast.AugAssign)):
             if isinstance(stmt.target, ast.Name) and stmt.target.id in protected_names:
-                violations.append(
-                    f"{mod_rel}/api.py:{stmt.lineno}: "
-                    f"reassignment of public symbol '{stmt.target.id}'"
+                findings.append(
+                    _cf_finding(
+                        api_rel,
+                        "REASSIGNED_SYMBOL",
+                        stmt.target.id,
+                        f"{mod_rel}/api.py:{stmt.lineno}: "
+                        f"reassignment of public symbol '{stmt.target.id}'",
+                    )
                 )
-    return violations
+    return findings
 
 
 def _verify_single_api_function(
@@ -134,39 +158,71 @@ def _verify_single_api_function(
     fn_name: str,
     fn_spec: dict[str, object],
     info: _ApiFunctionInfo,
-) -> list[str]:
-    violations: list[str] = []
+) -> list[GateFinding]:
+    findings: list[GateFinding] = []
+    api_rel = f"{mod_rel.as_posix()}/api.py"
+    contract_rel = f"contracts/{mod_name}.md"
     if info.has_varargs or info.has_kwargs:
-        violations.append(
-            f"{mod_rel}/api.py:{fn_name}: *args/**kwargs forbidden on contracted public API"
+        findings.append(
+            _cf_finding(
+                api_rel,
+                "FORBIDDEN_VARARGS",
+                fn_name,
+                f"{mod_rel}/api.py:{fn_name}: *args/**kwargs forbidden on contracted public API",
+            )
         )
     if info.params != fn_spec.get("params"):
-        violations.append(
-            f"{mod_rel}/api.py:{fn_name}: params {info.params} "
-            f"!= contract {fn_spec.get('params')}"
+        findings.append(
+            _cf_finding(
+                api_rel,
+                "PARAM_MISMATCH",
+                fn_name,
+                f"{mod_rel}/api.py:{fn_name}: params {info.params} "
+                f"!= contract {fn_spec.get('params')}",
+            )
         )
     expected_types = fn_spec.get("param_types")
     if not isinstance(expected_types, dict):
-        violations.append(
-            f"contracts/{mod_name}.md:{fn_name}: missing required 'param_types' dict"
+        findings.append(
+            _cf_finding(
+                contract_rel,
+                "MISSING_PARAM_TYPES",
+                fn_name,
+                f"contracts/{mod_name}.md:{fn_name}: missing required 'param_types' dict",
+            )
         )
     elif info.param_types != expected_types:
-        violations.append(
-            f"{mod_rel}/api.py:{fn_name}: param_types {info.param_types} "
-            f"!= contract {expected_types}"
+        findings.append(
+            _cf_finding(
+                api_rel,
+                "PARAM_TYPE_MISMATCH",
+                fn_name,
+                f"{mod_rel}/api.py:{fn_name}: param_types {info.param_types} "
+                f"!= contract {expected_types}",
+            )
         )
     if info.defaults != fn_spec.get("defaults", {}):
-        violations.append(
-            f"{mod_rel}/api.py:{fn_name}: defaults {info.defaults} "
-            f"!= contract {fn_spec.get('defaults', {})}"
+        findings.append(
+            _cf_finding(
+                api_rel,
+                "DEFAULT_MISMATCH",
+                fn_name,
+                f"{mod_rel}/api.py:{fn_name}: defaults {info.defaults} "
+                f"!= contract {fn_spec.get('defaults', {})}",
+            )
         )
     expected_ret = fn_spec.get("returns")
     if expected_ret is not None and info.returns != expected_ret:
-        violations.append(
-            f"{mod_rel}/api.py:{fn_name}: return type '{info.returns}' "
-            f"!= contract '{expected_ret}'"
+        findings.append(
+            _cf_finding(
+                api_rel,
+                "RETURN_TYPE_MISMATCH",
+                fn_name,
+                f"{mod_rel}/api.py:{fn_name}: return type '{info.returns}' "
+                f"!= contract '{expected_ret}'",
+            )
         )
-    return violations
+    return findings
 
 
 def _verify_api_functions(
@@ -174,23 +230,38 @@ def _verify_api_functions(
     mod_name: str,
     tree: ast.Module,
     spec: dict[str, object],
-) -> list[str]:
+) -> list[GateFinding]:
     spec_funcs = spec.get("functions")
     if not isinstance(spec_funcs, dict) or not spec_funcs:
-        return [f"contracts/{mod_name}.md: contract-spec.functions must be non-empty"]
+        return [
+            _cf_finding(
+                f"contracts/{mod_name}.md",
+                "MISSING_FUNCTIONS",
+                mod_name,
+                f"contracts/{mod_name}.md: contract-spec.functions must be non-empty",
+            )
+        ]
     actual_funcs = _extract_api_functions(tree)
-    violations: list[str] = []
+    api_rel = f"{mod_rel.as_posix()}/api.py"
+    findings: list[GateFinding] = []
     for fn_name, fn_spec in spec_funcs.items():
         if fn_name not in actual_funcs:
-            violations.append(f"{mod_rel}/api.py: missing contracted function '{fn_name}'")
+            findings.append(
+                _cf_finding(
+                    api_rel,
+                    "MISSING_FUNCTION",
+                    fn_name,
+                    f"{mod_rel}/api.py: missing contracted function '{fn_name}'",
+                )
+            )
             continue
         if isinstance(fn_spec, dict):
-            violations.extend(
+            findings.extend(
                 _verify_single_api_function(
                     mod_rel, mod_name, fn_name, fn_spec, actual_funcs[fn_name]
                 )
             )
-    return violations
+    return findings
 
 
 def _verify_api_dataclasses(
@@ -198,7 +269,7 @@ def _verify_api_dataclasses(
     tree: ast.Module,
     spec: dict[str, object],
     shared_types_file: Path,
-) -> list[str]:
+) -> list[GateFinding]:
     spec_dc = spec.get("dataclasses")
     if not isinstance(spec_dc, dict):
         return []
@@ -209,18 +280,30 @@ def _verify_api_dataclasses(
             shared_tree = ast.parse(shared_text, filename=str(shared_types_file))
             for cls_name, fields in _extract_dataclass_fields(shared_tree).items():
                 actual_dc.setdefault(cls_name, fields)
-    violations: list[str] = []
+    api_rel = f"{mod_rel.as_posix()}/api.py"
+    findings: list[GateFinding] = []
     for cls_name, expected_fields in spec_dc.items():
         if cls_name not in actual_dc:
-            violations.append(
-                f"{mod_rel}/api.py (and shared/types.py): missing contracted dataclass '{cls_name}'"
+            findings.append(
+                _cf_finding(
+                    api_rel,
+                    "MISSING_DATACLASS",
+                    cls_name,
+                    f"{mod_rel}/api.py (and shared/types.py): missing contracted dataclass "
+                    f"'{cls_name}'",
+                )
             )
         elif actual_dc[cls_name] != expected_fields:
-            violations.append(
-                f"{mod_rel}/api.py:{cls_name}: fields {actual_dc[cls_name]} "
-                f"!= contract {expected_fields}"
+            findings.append(
+                _cf_finding(
+                    api_rel,
+                    "FIELD_MISMATCH",
+                    cls_name,
+                    f"{mod_rel}/api.py:{cls_name}: fields {actual_dc[cls_name]} "
+                    f"!= contract {expected_fields}",
+                )
             )
-    return violations
+    return findings
 
 
 def _parse_contract_spec(contract_file: Path) -> dict[str, object] | None:
@@ -248,29 +331,46 @@ def _verify_contract_metadata(
     contract_file: Path,
     spec: dict[str, object],
     shared_errors_file: Path,
-) -> list[str]:
-    violations: list[str] = []
+) -> list[GateFinding]:
+    findings: list[GateFinding] = []
+    contract_rel = f"contracts/{contract_file.name}"
     version = spec.get("version")
     if not isinstance(version, str) or not _SEMVER_RE.match(version):
-        violations.append(
-            f"contracts/{contract_file.name}: contract-spec.version must be SemVer 'X.Y.Z', "
-            f"got {version!r}"
+        findings.append(
+            _cf_finding(
+                contract_rel,
+                "INVALID_VERSION",
+                contract_file.stem,
+                f"contracts/{contract_file.name}: contract-spec.version must be SemVer 'X.Y.Z', "
+                f"got {version!r}",
+            )
         )
     spec_errors = spec.get("errors")
     if not isinstance(spec_errors, list) or not all(isinstance(e, str) for e in spec_errors):
-        violations.append(
-            f"contracts/{contract_file.name}: contract-spec.errors must be a list of error names"
+        findings.append(
+            _cf_finding(
+                contract_rel,
+                "INVALID_ERRORS",
+                contract_file.stem,
+                f"contracts/{contract_file.name}: contract-spec.errors must be a list of "
+                f"error names",
+            )
         )
-        return violations
+        return findings
     known_errors = _extract_shared_error_names(shared_errors_file)
     if known_errors is not None:
-        unknown = [e for e in spec_errors if e not in known_errors]
-        if unknown:
-            violations.append(
-                f"contracts/{contract_file.name}: unknown contract-spec.errors {unknown} "
-                f"(not defined in shared/errors.py)"
+        unknown = sorted(e for e in spec_errors if e not in known_errors)
+        for err_name in unknown:
+            findings.append(
+                _cf_finding(
+                    contract_rel,
+                    "UNKNOWN_ERROR",
+                    err_name,
+                    f"contracts/{contract_file.name}: unknown contract-spec.errors '{err_name}' "
+                    f"(not defined in shared/errors.py)",
+                )
             )
-    return violations
+    return findings
 
 
 def _verify_contract_api_file(
@@ -280,19 +380,19 @@ def _verify_contract_api_file(
     shared_types_file: Path,
     spec: dict[str, object],
     protected: set[str],
-) -> list[str]:
+) -> list[GateFinding]:
     api_text = read_utf8_text(api_file)
     if api_text is None:
         return []
     api_tree = ast.parse(api_text, filename=str(api_file))
-    violations: list[str] = []
-    violations.extend(_verify_api_functions(mod_rel, mod_name, api_tree, spec))
-    violations.extend(_verify_api_dataclasses(mod_rel, api_tree, spec, shared_types_file))
-    violations.extend(_check_public_symbol_reassignment(api_tree, mod_rel, protected))
-    return violations
+    findings: list[GateFinding] = []
+    findings.extend(_verify_api_functions(mod_rel, mod_name, api_tree, spec))
+    findings.extend(_verify_api_dataclasses(mod_rel, api_tree, spec, shared_types_file))
+    findings.extend(_check_public_symbol_reassignment(api_tree, mod_rel, protected))
+    return findings
 
 
-def _verify_contract_test_file(repo_root: Path, test_file: Path) -> list[str]:
+def _verify_contract_test_file(repo_root: Path, test_file: Path) -> list[GateFinding]:
     test_text = read_utf8_text(test_file)
     if test_text is None:
         return []
@@ -302,17 +402,37 @@ def _verify_contract_test_file(repo_root: Path, test_file: Path) -> list[str]:
         if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name.startswith("test_")
     ]
     if not test_fns:
-        return [f"{test_file.relative_to(repo_root)}: contains 0 test_* functions"]
+        rel = test_file.relative_to(repo_root)
+        return [
+            _cf_finding(
+                rel,
+                "EMPTY_CONTRACT_TEST",
+                test_file.name,
+                f"{rel}: contains 0 test_* functions",
+            )
+        ]
     return []
 
 
-def _verify_single_contract(repo_root: Path, pkg_root: Path, contract_file: Path) -> list[str]:
+def _verify_single_contract(
+    repo_root: Path,
+    pkg_root: Path,
+    contract_file: Path,
+) -> list[GateFinding]:
     if read_utf8_text(contract_file) is None:
         return []
     mod_name = contract_file.stem
+    contract_rel = f"contracts/{contract_file.name}"
     spec = _parse_contract_spec(contract_file)
     if spec is None:
-        return [f"contracts/{contract_file.name}: missing JSON contract-spec block"]
+        return [
+            _cf_finding(
+                contract_rel,
+                "MISSING_CONTRACT_SPEC",
+                mod_name,
+                f"contracts/{contract_file.name}: missing JSON contract-spec block",
+            )
+        ]
 
     mod_dir = pkg_root / "modules" / mod_name
     mod_rel = mod_dir.relative_to(repo_root)
@@ -320,74 +440,118 @@ def _verify_single_contract(repo_root: Path, pkg_root: Path, contract_file: Path
     api_file = mod_dir / "api.py"
     test_file = repo_root / "tests" / "contracts" / f"test_{mod_name}_contract.py"
 
-    violations = _verify_contract_metadata(
+    findings = _verify_contract_metadata(
         contract_file, spec, pkg_root / "shared" / "errors.py"
     )
-    missing_files: list[str] = []
+    missing_files: list[GateFinding] = []
     if not api_file.exists():
-        missing_files.append(f"contracts/{contract_file.name}: missing {mod_rel}/api.py")
+        missing_files.append(
+            _cf_finding(
+                contract_rel,
+                "MISSING_API",
+                mod_name,
+                f"contracts/{contract_file.name}: missing {mod_rel}/api.py",
+            )
+        )
     if not test_file.exists():
         missing_files.append(
-            f"contracts/{contract_file.name}: missing {test_file.relative_to(repo_root)}"
+            _cf_finding(
+                contract_rel,
+                "MISSING_CONTRACT_TEST",
+                mod_name,
+                f"contracts/{contract_file.name}: missing {test_file.relative_to(repo_root)}",
+            )
         )
     if missing_files:
-        violations.extend(missing_files)
-        return violations
+        findings.extend(missing_files)
+        return findings
 
     expected_exports = spec.get("exports")
     actual_all = _extract_dunder_all(init_file) if init_file.exists() else None
     if not isinstance(expected_exports, list) or not expected_exports:
-        violations.append(
-            f"contracts/{contract_file.name}: contract-spec.exports must be non-empty"
+        findings.append(
+            _cf_finding(
+                contract_rel,
+                "INVALID_EXPORTS",
+                mod_name,
+                f"contracts/{contract_file.name}: contract-spec.exports must be non-empty",
+            )
         )
     elif actual_all != set(expected_exports):
-        violations.append(
-            f"{mod_rel}/__init__.py: __all__ {sorted(actual_all or set())} "
-            f"!= contract exports {sorted(expected_exports)}"
+        findings.append(
+            _cf_finding(
+                f"{mod_rel.as_posix()}/__init__.py",
+                "EXPORT_MISMATCH",
+                mod_name,
+                f"{mod_rel}/__init__.py: __all__ {sorted(actual_all or set())} "
+                f"!= contract exports {sorted(expected_exports)}",
+            )
         )
 
     protected = set(expected_exports) if isinstance(expected_exports, list) else set()
-    violations.extend(
+    findings.extend(
         _verify_contract_api_file(
             mod_rel, mod_name, api_file, pkg_root / "shared" / "types.py", spec, protected
         )
     )
-    violations.extend(_verify_contract_test_file(repo_root, test_file))
-    return violations
+    findings.extend(_verify_contract_test_file(repo_root, test_file))
+    return findings
 
 
 def _check_uncontracted_modules(
     repo_root: Path,
     contracts_root: Path,
     modules_root: Path,
-) -> list[str]:
+) -> list[GateFinding]:
     if not modules_root.exists():
         return []
-    violations: list[str] = []
+    findings: list[GateFinding] = []
     for mod_dir in sorted(modules_root.iterdir()):
         if not mod_dir.is_dir() or mod_dir.name == "__pycache__" or not dir_has_py_files(mod_dir):
             continue
         rel = mod_dir.relative_to(repo_root)
         if mod_dir.name.startswith("_"):
-            violations.append(f"{rel}: underscore module package forbidden (no contract bypass)")
+            findings.append(
+                _cf_finding(
+                    rel,
+                    "UNDERSCORE_MODULE",
+                    mod_dir.name,
+                    f"{rel}: underscore module package forbidden (no contract bypass)",
+                )
+            )
         elif not (contracts_root / f"{mod_dir.name}.md").exists():
-            violations.append(f"{rel}: missing contracts/{mod_dir.name}.md")
-    return violations
+            findings.append(
+                _cf_finding(
+                    rel,
+                    "MISSING_CONTRACT",
+                    mod_dir.name,
+                    f"{rel}: missing contracts/{mod_dir.name}.md",
+                )
+            )
+    return findings
 
 
-def check_contract_spec_alignment(repo_root: Path) -> list[str]:
+def check_contract_spec_alignment_findings(repo_root: Path) -> list[GateFinding]:
     pkg_root = find_package_root(repo_root)
     if pkg_root is None:
-        return ["cannot determine single package under src/"]
+        return [
+            _cf_finding(
+                "src", "MISSING_PACKAGE", "src", "cannot determine single package under src/"
+            )
+        ]
     contracts_root = repo_root / "contracts"
-    violations: list[str] = []
+    findings: list[GateFinding] = []
     if contracts_root.exists():
         for cf in sorted(contracts_root.glob("*.md")):
             if cf.name == "README.md" or cf.name.startswith("_"):
                 continue
-            violations.extend(_verify_single_contract(repo_root, pkg_root, cf))
-    violations.extend(_check_uncontracted_modules(repo_root, contracts_root, pkg_root / "modules"))
-    return violations
+            findings.extend(_verify_single_contract(repo_root, pkg_root, cf))
+    findings.extend(_check_uncontracted_modules(repo_root, contracts_root, pkg_root / "modules"))
+    return findings
+
+
+def check_contract_spec_alignment(repo_root: Path) -> list[str]:
+    return [f.message for f in check_contract_spec_alignment_findings(repo_root)]
 
 
 def _expr_has_marker(expr: ast.AST, marker: str) -> bool:

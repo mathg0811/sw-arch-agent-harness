@@ -52,3 +52,6 @@ markers = [
 # Opt-in Project-Baseline Primitives allowed in shared/ and module interfaces outside _funcs/.
 # Adding an entry requires ADR approval and data-kind invariants in contracts/_shared.md §1.
 boundary_primitives = []
+# Opt-in third-party pure compute libraries allowed ONLY inside shared/funcs/ (never widens
+# contracts, api.py, _ports.py, or shared/types.py).
+shared_compute_libraries = []

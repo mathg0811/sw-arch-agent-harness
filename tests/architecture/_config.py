@@ -4,7 +4,7 @@ import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 
-_ALLOWED_KEYS = frozenset({"boundary_primitives"})
+_ALLOWED_KEYS = frozenset({"boundary_primitives", "shared_compute_libraries"})
 
 
 class ArchHarnessConfigError(ValueError):
@@ -16,21 +16,22 @@ class ArchHarnessConfig:
     """Project-level harness settings loaded from pyproject.toml."""
 
     boundary_primitives: frozenset[str] = frozenset()
+    shared_compute_libraries: frozenset[str] = frozenset()
 
 
-def _parse_boundary_primitives(raw: object) -> frozenset[str]:
+def _parse_module_name_list(raw: object, *, field_name: str) -> frozenset[str]:
     if not isinstance(raw, list):
         raise ArchHarnessConfigError(
-            "boundary_primitives must be a list of top-level module name strings"
+            f"{field_name} must be a list of top-level module name strings"
         )
-    primitives: set[str] = set()
+    names: set[str] = set()
     for item in raw:
         if not isinstance(item, str) or not item.isidentifier():
             raise ArchHarnessConfigError(
-                f"invalid boundary_primitives entry {item!r}: expected valid module identifier"
+                f"invalid {field_name} entry {item!r}: expected valid module identifier"
             )
-        primitives.add(item)
-    return frozenset(primitives)
+        names.add(item)
+    return frozenset(names)
 
 
 def load_arch_config(repo_root: Path) -> ArchHarnessConfig:
@@ -63,5 +64,15 @@ def load_arch_config(repo_root: Path) -> ArchHarnessConfig:
             f"unknown key(s) in [tool.arch_harness]: {unknown} (allowed: {allowed})"
         )
 
-    raw_primitives = section.get("boundary_primitives", [])
-    return ArchHarnessConfig(boundary_primitives=_parse_boundary_primitives(raw_primitives))
+    boundary_primitives = _parse_module_name_list(
+        section.get("boundary_primitives", []),
+        field_name="boundary_primitives",
+    )
+    shared_compute_libraries = _parse_module_name_list(
+        section.get("shared_compute_libraries", []),
+        field_name="shared_compute_libraries",
+    )
+    return ArchHarnessConfig(
+        boundary_primitives=boundary_primitives,
+        shared_compute_libraries=shared_compute_libraries,
+    )

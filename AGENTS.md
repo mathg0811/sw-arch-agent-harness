@@ -23,7 +23,7 @@ Only a single project package directory (`src/<pkg>/`, currently `src/app_harnes
 ## 2. Dependency & Duplication Prevention Rules
 - **Layer direction, env & I/O (gate-enforced):** `apps` -> `modules` / `adapters` -> `shared`; read env vars only in `apps/`; restrict external I/O to `adapters/` (and config file loading in `apps/*/config.py`). Check `shared/funcs/` before adding helpers.
 - **External dependency boundary (by role, not consumer count):**
-  - **Pure in-memory compute (`numpy`, `scipy`, pure `cv2` math, `torch` training/eval ops):** Place inside `modules/*/_funcs/` regardless of how many modules use it (no pointless pass-through wrappers). When 2+ modules share a heavy compute library, review extras, version ownership, and shared helpers rather than wrapping it in an adapter.
+  - **Pure in-memory compute (`numpy`, `scipy`, pure `cv2` math, `torch` training/eval ops):** Place inside `modules/*/_funcs/` regardless of consumer count. Keep shared model definitions (e.g., training + evaluation) in **one module** with separate public functions; put general-purpose third-party compute helpers in `shared/funcs/` only via `[tool.arch_harness] shared_compute_libraries`.
   - **External I/O, side effects, hardware, replaceable stateful runtimes/inference sessions, or separate Git apps:** Isolate behind `adapters/` and inject via `_ports.py` (e.g., checkpoint/dataset loaders, `cv2.VideoCapture`/`imread`, `onnxruntime`/TensorRT sessions).
   - **Boundary types (`contracts/`, `shared/`, `api.py`, `_ports.py`, `__init__.py`, config):** Stdlib and neutral primitives only by default (`[tool.arch_harness] boundary_primitives` opt-in procedure in `contracts/_shared.md` §1).
 

@@ -10,11 +10,16 @@ from tests.architecture._baseline import (
     BASELINE_REL_PATH,
     NON_BASELINABLE_GATES,
     BaselineSchemaError,
+    build_snapshot_baseline,
+    evaluate_gate_findings,
     load_baseline,
+    prune_baseline,
 )
 from tests.architecture._checks import (
     MAX_SRC_FILE_LINES,
+    GateFinding,
     check_layer_boundaries,
+    check_layer_boundaries_findings,
     check_no_direct_env_or_io_in_pure_layers,
     check_no_duplicate_helper_functions,
     check_no_module_cycles,
@@ -24,6 +29,7 @@ from tests.architecture._checks import (
     check_no_utf8_bom,
     check_source_line_budget_and_split_names,
     check_src_layout_allowlist,
+    make_finding_key,
 )
 from tests.architecture._config import ArchHarnessConfigError, load_arch_config
 from tests.architecture._contract_checks import (
@@ -692,24 +698,28 @@ def test_h4_baseline_anti_abuse_rejects_non_baselinable_gates_and_bad_schema(
 
     # 3. Hand-crafting non-baselinable gates or invalid schemas in baseline.json fails Fast
     bad_payloads: list[dict[str, object]] = [
-        {"schema_version": 2, "gates": {}, "max_lines": {}},
-        {"schema_version": 1, "gates": {}, "max_lines": {}, "extra": True},
-        {"schema_version": 1, "gates": {"UNKNOWN_GATE": {"x": 1}}, "max_lines": {}},
-        {"schema_version": 1, "gates": {}, "max_lines": {"src/demo_pkg/a.py": MAX_SRC_FILE_LINES}},
+        {"schema_version": 1, "gates": {}, "max_lines": {}},
+        {"schema_version": 2, "gates": {}, "max_lines": {}, "extra": True},
+        {"schema_version": 2, "gates": {"UNKNOWN_GATE": {"x": 1}}, "max_lines": {}},
+        {"schema_version": 2, "gates": {}, "max_lines": {"src/demo_pkg/a.py": MAX_SRC_FILE_LINES}},
         {
-            "schema_version": 1,
+            "schema_version": 2,
             "gates": {},
             "max_lines": {r"src\demo_pkg\a.py": MAX_SRC_FILE_LINES + 50},
         },
         {
-            "schema_version": 1,
-            "gates": {"NO_DIRECT_ENV_OR_IO": {"src/demo_pkg/a.py: err": True}},
+            "schema_version": 2,
+            "gates": {"NO_DIRECT_ENV_OR_IO": {"src/demo_pkg/a.py | RULE | x": True}},
             "max_lines": {},
         },
     ]
     for gate_id in sorted(NON_BASELINABLE_GATES):
         bad_payloads.append(
-            {"schema_version": 1, "gates": {gate_id: {"some/path.py: err": 1}}, "max_lines": {}}
+            {
+                "schema_version": 2,
+                "gates": {gate_id: {"some/path.py | RULE | x": 1}},
+                "max_lines": {},
+            }
         )
 
     for payload in bad_payloads:
@@ -1017,3 +1027,258 @@ def test_pr30_merge_policy_protects_shared_types_and_errors_for_any_package() ->
 
     verdict_func, _ = classify_changed_paths(["src/app_harness/shared/funcs/numeric.py"])
     assert verdict_func == "AUTO_MERGE_ELIGIBLE"
+
+
+# --- Issues #34 & #35: shared_compute_libraries scoping & wording-independent baseline v2 ---
+
+
+def test_issue34_shared_compute_libraries_only_applies_to_shared_funcs(tmp_path: Path) -> None:
+    pkg_root = _init_minimal_valid_repo(tmp_path)
+    _write(
+        pkg_root / "shared" / "funcs" / "math_ops.py",
+        "from __future__ import annotations\nimport numpy as np\n\ndef mean(x):\n    return np\n",
+    )
+    _write(pkg_root / "shared" / "types.py", "import numpy as np\n_ = np\n")
+    _write(
+        pkg_root / "modules" / "legacy" / "api.py",
+        "import numpy as np\ndef run() -> int:\n    return 1\n",
+    )
+    _write(pkg_root / "modules" / "legacy" / "_ports.py", "import numpy as np\n_ = np\n")
+
+    # Default blocks numpy everywhere including shared/funcs/
+    default_issues = [m.replace("\\", "/") for m in check_layer_boundaries(tmp_path)]
+    assert any("shared/funcs/math_ops.py" in msg for msg in default_issues)
+    assert any("shared/types.py" in msg for msg in default_issues)
+    assert any("api.py" in msg for msg in default_issues)
+    assert any("_ports.py" in msg for msg in default_issues)
+
+    # Opt-in shared_compute_libraries allows ONLY shared/funcs/ (never widens public boundaries)
+    _write(
+        tmp_path / "pyproject.toml",
+        '[tool.arch_harness]\nshared_compute_libraries = ["numpy"]\n',
+    )
+    scoped_issues = [m.replace("\\", "/") for m in check_layer_boundaries(tmp_path)]
+    assert not any("shared/funcs/math_ops.py" in msg for msg in scoped_issues)
+    assert any("shared/types.py" in msg for msg in scoped_issues)
+    assert any("api.py" in msg for msg in scoped_issues)
+    assert any("_ports.py" in msg for msg in scoped_issues)
+
+    # Duplicate-helper message points to a gate-compliant route
+    _write(
+        pkg_root / "modules" / "m1" / "_funcs" / "ops.py",
+        "def helper(v):\n    return [x + 1 for x in v]\n",
+    )
+    _write(
+        pkg_root / "modules" / "m2" / "_funcs" / "ops.py",
+        "def helper(v):\n    return [x + 1 for x in v]\n",
+    )
+    dup_issues = check_no_duplicate_helper_functions(tmp_path)
+    assert any("shared_compute_libraries" in msg and "one module" in msg for msg in dup_issues)
+
+    # Invalid shared_compute_libraries config fails fast
+    _write(
+        tmp_path / "pyproject.toml",
+        '[tool.arch_harness]\nshared_compute_libraries = ["bad-lib"]\n',
+    )
+    assert arch_main([str(tmp_path)]) == 1
+
+
+def test_issue35_baseline_v2_ignores_message_wording_changes(tmp_path: Path) -> None:
+    # 1. Every baselinable gate MUST provide a structured collect() function
+    for spec in GATE_REGISTRY:
+        if spec.gate_id not in NON_BASELINABLE_GATES:
+            assert spec.collect is not None, f"baselinable gate '{spec.gate_id}' lacks collect()"
+
+    # 2. Realistic legacy example spanning multiple gates (imports, I/O, env, print, except,
+    #    missing contract, and >500-line file)
+    pkg_root = _init_minimal_valid_repo(tmp_path)
+    _write(pkg_root / "shared" / "types.py", "import yaml\n_ = yaml\n")
+    _write(
+        pkg_root / "modules" / "legacy" / "api.py",
+        (
+            "import os\n"
+            "import pandas\n"
+            "import sqlite3\n"
+            "def run() -> int:\n"
+            "    print(os.getenv('X'))\n"
+            "    try:\n"
+            "        _ = (pandas, sqlite3)\n"
+            "    except Exception:\n"
+            "        return 0\n"
+            "    return 1\n"
+        ),
+    )
+    _write(pkg_root / "modules" / "uncontracted" / "__init__.py", "__all__ = []\n")
+    _write(pkg_root / "modules" / "uncontracted" / "api.py", "X = 1\n")
+    big_lines = ["from __future__ import annotations"] + [
+        f"X_{i} = {i}" for i in range(MAX_SRC_FILE_LINES + 15)
+    ]
+    _write(pkg_root / "modules" / "legacy" / "_funcs" / "big.py", "\n".join(big_lines) + "\n")
+
+    assert baseline_main(["--generate", str(tmp_path)]) == 0
+    raw = json.loads((tmp_path / BASELINE_REL_PATH).read_text(encoding="utf-8"))
+    assert raw["schema_version"] == 2
+
+    # Every stored fingerprint uses the canonical '<path> | <RULE_ID> | <target>' format
+    for gate_id, entries in raw["gates"].items():
+        for fp in entries:
+            parts = fp.split(" | ")
+            assert len(parts) == 3, f"{gate_id} fingerprint lacks structured key: {fp!r}"
+
+    baseline = load_baseline(tmp_path, valid_gate_ids=frozenset(s.gate_id for s in GATE_REGISTRY))
+    assert "src/demo_pkg/shared/types.py | BOUNDARY_IMPORT | yaml" in raw["gates"][
+        "LAYER_BOUNDARIES"
+    ]
+    assert "src/demo_pkg/modules/legacy/api.py | FORBIDDEN_IO_IMPORT | sqlite3" in raw["gates"][
+        "NO_DIRECT_ENV_OR_IO"
+    ]
+    assert "src/demo_pkg/modules/legacy/api.py | SILENT_BROAD_EXCEPT | Exception" in raw["gates"][
+        "NO_SILENT_EXCEPT_OR_NOQA"
+    ]
+    assert "src/demo_pkg/modules/uncontracted | MISSING_CONTRACT | uncontracted" in raw["gates"][
+        "CONTRACT_SPEC_ALIGNMENT"
+    ]
+    assert "src/demo_pkg/modules/legacy/_funcs/big.py" in raw["max_lines"]
+
+    # Completely reword every finding message across ALL baselinable gates -> 0 unbaselined
+    for spec in GATE_REGISTRY:
+        if spec.gate_id in NON_BASELINABLE_GATES:
+            continue
+        reworded = [
+            GateFinding(
+                fingerprint=f.fingerprint,
+                message=f"COMPLETELY DIFFERENT WORDING #{i}",
+                line_path=f.line_path,
+                line_count=f.line_count,
+                line_limit=f.line_limit,
+            )
+            for i, f in enumerate(spec.run_findings(tmp_path))
+        ]
+        assert evaluate_gate_findings(spec.gate_id, reworded, baseline).unbaselined == []
+
+    # Different file, rule, or target is still reported as unbaselined
+    current_lb = check_layer_boundaries_findings(tmp_path)
+    new_target = GateFinding(
+        fingerprint=make_finding_key("src/demo_pkg/shared/types.py", "BOUNDARY_IMPORT", "scipy"),
+        message="new target",
+    )
+    eval_new = evaluate_gate_findings("LAYER_BOUNDARIES", [*current_lb, new_target], baseline)
+    assert eval_new.unbaselined == ["new target"]
+
+    # Duplicate occurrence exceeding baseline count is still reported
+    doubled = [*current_lb, current_lb[0]]
+    assert len(evaluate_gate_findings("LAYER_BOUNDARIES", doubled, baseline).unbaselined) == 1
+
+    # Prune only decreases debt
+    pruned = prune_baseline(baseline, {"LAYER_BOUNDARIES": [current_lb[0]]})
+    assert len(pruned.gates["LAYER_BOUNDARIES"]) == 1
+    assert build_snapshot_baseline({"LAYER_BOUNDARIES": current_lb}).gates == {
+        "LAYER_BOUNDARIES": baseline.gates["LAYER_BOUNDARIES"]
+    }
+
+
+def test_pr36_partial_cleanup_of_noqa_codes_and_unknown_errors_tightens_baseline(
+    tmp_path: Path,
+) -> None:
+    pkg_root = _init_minimal_valid_repo(tmp_path)
+    _write(pkg_root / "shared" / "errors.py", "class InvalidInputError(Exception):\n    pass\n")
+    noqa_file = pkg_root / "modules" / "legacy" / "_funcs" / "ops.py"
+    noqa_line = "X = 1  #" + " noqa: C901, PLR0912\n"
+    _write(noqa_file, noqa_line)
+    contract_file = tmp_path / "contracts" / "legacy.md"
+    spec = {
+        "module": "legacy",
+        "version": "1.0.0",
+        "exports": ["run"],
+        "functions": {
+            "run": {"params": [], "param_types": {}, "defaults": {}, "returns": "int"}
+        },
+        "errors": ["BadErrA", "BadErrB"],
+    }
+    _write(contract_file, f"# legacy\n```json\n{json.dumps(spec)}\n```\n")
+
+    assert baseline_main(["--generate", str(tmp_path)]) == 0
+    raw = json.loads((tmp_path / BASELINE_REL_PATH).read_text(encoding="utf-8"))
+    assert len(raw["gates"]["NO_SILENT_EXCEPT_OR_NOQA"]) == 2
+    assert len(raw["gates"]["CONTRACT_SPEC_ALIGNMENT"]) == 2
+
+    # Removing one noqa code and one unknown error passes and prunes monotonically
+    _write(noqa_file, "X = 1  #" + " noqa: PLR0912\n")
+    spec["errors"] = ["BadErrB"]
+    _write(contract_file, f"# legacy\n```json\n{json.dumps(spec)}\n```\n")
+    assert arch_main([str(tmp_path)]) == 0
+    assert baseline_main(["--prune", str(tmp_path)]) == 0
+    raw_after = json.loads((tmp_path / BASELINE_REL_PATH).read_text(encoding="utf-8"))
+    assert list(raw_after["gates"]["NO_SILENT_EXCEPT_OR_NOQA"]) == [
+        "src/demo_pkg/modules/legacy/_funcs/ops.py | NOQA_FORBIDDEN | PLR0912"
+    ]
+    assert list(raw_after["gates"]["CONTRACT_SPEC_ALIGNMENT"]) == [
+        "contracts/legacy.md | UNKNOWN_ERROR | BadErrB"
+    ]
+
+
+def test_pr36_cycle_baseline_key_independent_of_traversal_order(tmp_path: Path) -> None:
+    def _add_mod(name: str, imports: tuple[str, ...]) -> None:
+        pkg_root = tmp_path / "src" / PKG
+        _write(pkg_root / "modules" / name / "__init__.py", "__all__ = []\n")
+        body = "\n".join(f"from {PKG}.modules import {dep}" for dep in imports) + "\n"
+        _write(pkg_root / "modules" / name / "api.py", body)
+        spec: dict[str, object] = {
+            "module": name,
+            "version": "1.0.0",
+            "exports": [],
+            "functions": {
+                "noop": {"params": [], "param_types": {}, "defaults": {}, "returns": "None"}
+            },
+            "errors": [],
+        }
+        _write(
+            tmp_path / "contracts" / f"{name}.md",
+            f"# {name}\n```json\n{json.dumps(spec)}\n```\n",
+        )
+
+    _init_minimal_valid_repo(tmp_path)
+    # Overlapping cycles: lb <-> lc, lb <-> ld, lc -> ld
+    _add_mod("lb", ("lc", "ld"))
+    _add_mod("lc", ("lb", "ld"))
+    _add_mod("ld", ("lb",))
+
+    assert baseline_main(["--generate", str(tmp_path)]) == 0
+    raw = json.loads((tmp_path / BASELINE_REL_PATH).read_text(encoding="utf-8"))
+    assert set(raw["gates"]["NO_MODULE_CIRCULAR_DEPENDENCY"]) == {
+        "modules | MODULE_CYCLE | lb -> lc",
+        "modules | MODULE_CYCLE | lb -> ld",
+        "modules | MODULE_CYCLE | lc -> lb",
+        "modules | MODULE_CYCLE | lc -> ld",
+        "modules | MODULE_CYCLE | ld -> lb",
+    }
+
+    # Adding an unrelated earlier-sorted module 'aaa' importing 'ld' creates NO new cycle key
+    _add_mod("aaa", ("ld",))
+    cycle_spec = next(s for s in GATE_REGISTRY if s.gate_id == "NO_MODULE_CIRCULAR_DEPENDENCY")
+    baseline = load_baseline(tmp_path, valid_gate_ids=frozenset(s.gate_id for s in GATE_REGISTRY))
+    assert (
+        evaluate_gate_findings(cycle_spec.gate_id, cycle_spec.run_findings(tmp_path), baseline)
+        .unbaselined
+        == []
+    )
+
+    # Removing an import edge creates NO new cycle finding and prunes monotonically
+    _add_mod("lc", ("lb",))
+    assert (
+        evaluate_gate_findings(cycle_spec.gate_id, cycle_spec.run_findings(tmp_path), baseline)
+        .unbaselined
+        == []
+    )
+    assert baseline_main(["--prune", str(tmp_path)]) == 0
+    raw_after = json.loads((tmp_path / BASELINE_REL_PATH).read_text(encoding="utf-8"))
+    assert "modules | MODULE_CYCLE | lc -> ld" not in raw_after["gates"][
+        "NO_MODULE_CIRCULAR_DEPENDENCY"
+    ]
+
+    # Adding a brand-new edge inside the cycle IS reported as unbaselined
+    _add_mod("ld", ("lb", "lc"))
+    unbaselined = evaluate_gate_findings(
+        cycle_spec.gate_id, cycle_spec.run_findings(tmp_path), baseline
+    ).unbaselined
+    assert any("ld -> lc" in msg for msg in unbaselined)
