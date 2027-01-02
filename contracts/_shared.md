@@ -12,6 +12,7 @@ All `contracts/<module>.md` files follow the shared conventions below. Do not du
   - **Tables:** column schema, nullability, and units.
   - **Indexing convention (`0-based` vs. `1-based`):** required only when indices cross the boundary.
   Pure internal compute acceleration (e.g., GPU tensors, C++/CUDA compute kernels) remains unrestricted inside `modules/*/_funcs/`; replaceable stateful runtimes and inference sessions belong behind `adapters/`.
+- **Zero-Copy Interchange:** When copying neutral DTOs across boundaries creates a real bottleneck, prefer a **library-neutral standard interchange protocol** (e.g., `DLPack` / Python Array API for tensors, Arrow C Data Interface for tables, `memoryview` for host buffers) or an **opaque adapter-owned buffer handle** over exposing framework-specific types in contracts. Every zero-copy boundary MUST declare ownership, mutability, lifetime/release rules, and (for accelerators) device/stream semantics.
 - **NaN / Inf:** Every floating-point input MUST raise `InvalidInputError` on `NaN` or `Inf` unless explicitly permitted by the contract.
 - **Shared Cross-Module Boundary DTOs:** Core boundary data structures passed between two or more modules MUST be defined once in `src/<pkg>/shared/types.py` rather than duplicated per module, preventing parameter and type drift.
 
