@@ -20,6 +20,9 @@ All `contracts/<module>.md` files follow the shared conventions below. Do not du
 
 ## 3. Persistent Data & Config Schema Evolution
 - Config (YAML/JSON), result, cache, and checkpoint files persisted to disk or exchanged externally MUST declare a top-level **`schema_version`** field.
+- **Cross-Flow Boundary Artifacts & Shared DTO Ownership:**
+  - For apps/modules within the **same package**, shared DTO **fields/types** live in `src/<pkg>/shared/types.py` only; `contracts/_shared.md` documents only shared **semantics, units, and versioning rules** (never duplicate field lists here).
+  - For **separate repositories/apps** exchanging persisted or wire artifacts (e.g., `DatasetManifest`, `ModelManifest`), define one versioned schema contract (`schema_version`) and reference it by name in `docs/ARCHITECTURE.md` and `contracts/<mod>.md` without duplication.
 - When a format evolves, provide either an **explicit migration path** for older versions or a **clear version-mismatch `InvalidInputError`** (silently overwriting with defaults is prohibited).
 
 ## 4. Shared Non-Functional Rules
