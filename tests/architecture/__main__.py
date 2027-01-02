@@ -9,6 +9,7 @@ from tests.architecture._baseline import (
     evaluate_gate_violations,
     load_baseline,
 )
+from tests.architecture._config import ArchHarnessConfigError, load_arch_config
 from tests.architecture._registry import GATE_REGISTRY, REPO_ROOT, format_gate_failure
 
 
@@ -31,6 +32,11 @@ def main(argv: list[str] | None = None) -> int:
     target_root = Path(args.repo_root).resolve()
 
     valid_ids = frozenset(spec.gate_id for spec in GATE_REGISTRY)
+    try:
+        load_arch_config(target_root)
+    except ArchHarnessConfigError as exc:
+        print(f"[ARCHITECTURE CONFIG INVALID] {exc}", file=sys.stderr)
+        return 1
     try:
         baseline = load_baseline(target_root, valid_gate_ids=valid_ids)
     except BaselineSchemaError as exc:

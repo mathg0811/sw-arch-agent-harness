@@ -3,6 +3,7 @@ from __future__ import annotations
 import pytest
 
 from tests.architecture._baseline import evaluate_gate_violations, load_baseline
+from tests.architecture._config import load_arch_config
 from tests.architecture._registry import (
     GATE_REGISTRY,
     REPO_ROOT,
@@ -11,6 +12,10 @@ from tests.architecture._registry import (
 )
 
 _VALID_GATE_IDS = frozenset(spec.gate_id for spec in GATE_REGISTRY)
+
+
+def test_architecture_config_valid() -> None:
+    load_arch_config(REPO_ROOT)
 
 
 def test_architecture_baseline_schema_valid() -> None:

@@ -46,7 +46,8 @@ GATE_REGISTRY: tuple[GateSpec, ...] = (
         remediation=(
             "Follow allowed dependency directions (apps -> modules / adapters -> shared), "
             "do not import local repo-root packages/modules, and keep shared/ and module "
-            "interfaces outside _funcs/ limited to stdlib or PROJECT_BASELINE_SHARED_IMPORTS."
+            "interfaces outside _funcs/ limited to stdlib or [tool.arch_harness] "
+            "boundary_primitives in pyproject.toml."
         ),
     ),
     GateSpec(

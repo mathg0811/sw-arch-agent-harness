@@ -5,9 +5,6 @@ import subprocess
 import sys
 from pathlib import Path
 
-import pytest
-
-import tests.architecture._checks as arch_checks
 from tests.architecture.__main__ import main as arch_main
 from tests.architecture._baseline import (
     BASELINE_REL_PATH,
@@ -28,6 +25,7 @@ from tests.architecture._checks import (
     check_source_line_budget_and_split_names,
     check_src_layout_allowlist,
 )
+from tests.architecture._config import ArchHarnessConfigError, load_arch_config
 from tests.architecture._contract_checks import (
     check_contract_spec_alignment,
     check_test_integrity,
@@ -918,9 +916,7 @@ def test_pr30_worktrees_checkout_does_not_skip_utf8_shadow_or_conftest_gates(
 
 def test_issue29_blocks_framework_imports_in_shared_and_supports_baseline_opt_in(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(arch_checks, "PROJECT_BASELINE_SHARED_IMPORTS", frozenset())
     pkg_root = _init_minimal_valid_repo(tmp_path)
     shared_types = pkg_root / "shared" / "types.py"
     _write(
@@ -967,8 +963,11 @@ def test_issue29_blocks_framework_imports_in_shared_and_supports_baseline_opt_in
     assert not any("compute.py" in msg for msg in issues)
     assert arch_main([str(tmp_path)]) == 1
 
-    # Opting in a Project-Baseline Primitive allows only that library in shared/ and interfaces
-    monkeypatch.setattr(arch_checks, "PROJECT_BASELINE_SHARED_IMPORTS", frozenset({"numpy"}))
+    # Opting in via pyproject.toml [tool.arch_harness] allows only that library
+    _write(
+        tmp_path / "pyproject.toml",
+        '[tool.arch_harness]\nboundary_primitives = ["numpy"]\n',
+    )
     opted_issues = [m.replace("\\", "/") for m in check_layer_boundaries(tmp_path)]
     assert any("shared/types.py" in msg and "torch.Tensor" in msg for msg in opted_issues)
     assert any("api.py" in msg and "torch.Tensor" in msg for msg in opted_issues)
@@ -981,6 +980,29 @@ def test_issue29_blocks_framework_imports_in_shared_and_supports_baseline_opt_in
         "    _ = np\n    return 1\n",
     )
     assert check_layer_boundaries(tmp_path) == []
+
+
+def test_issue32_arch_harness_config_rejects_unknown_keys_and_invalid_types(
+    tmp_path: Path,
+) -> None:
+    _init_minimal_valid_repo(tmp_path)
+    bad_tomls = (
+        '[tool.arch_harness]\nunknown_flag = true\n',
+        '[tool.arch_harness]\nboundary_primitives = "numpy"\n',
+        '[tool.arch_harness]\nboundary_primitives = ["numpy", "bad-name"]\n',
+        '[tool.arch_harness]\nboundary_primitives = [123]\n',
+        'tool = "not-a-table"\n',
+    )
+    for raw in bad_tomls:
+        _write(tmp_path / "pyproject.toml", raw)
+        try:
+            load_arch_config(tmp_path)
+        except ArchHarnessConfigError:
+            pass
+        else:
+            raise AssertionError(f"expected ArchHarnessConfigError for:\n{raw}")
+        assert arch_main([str(tmp_path)]) == 1
+        assert baseline_main(["--generate", str(tmp_path)]) == 1
 
 
 def test_pr30_merge_policy_protects_shared_types_and_errors_for_any_package() -> None:

@@ -20,7 +20,7 @@ Rather than maintaining a separate Auditor role, **a single Reviewer role operat
 - **Inputs:** `git diff`, full contents of modified files, **Coder's declared allowed paths (4-line declaration or PR body)**, target `contracts/<module>.md`, `docs/ARCHITECTURE.md`, `STATE/HANDOFF.md`, and raw final gate outputs.
 - **Verdict Criteria:**
   1. **Genuine improvement:** Are structure, readability, and clarity demonstrably better than before the change? (No bloat via band-aid branching or file-splitting scatter?)
-  2. **Contract & architectural alignment:** Does the change match `contracts/<module>.md` (inputs, outputs, endpoints, units, errors, invariants) and overall architectural direction?
+  2. **Contract & architectural alignment:** Does the change match `contracts/<module>.md` (inputs, outputs, endpoints, units, errors, invariants), overall architectural direction, and role-based adapter placement (no framework type aliased in `_funcs/` and re-exported from `api.py`, no inference runtime session or mixed-library I/O hidden inside `_funcs/`)?
   3. **Test integrity (covering static gate blind spots):** No deleted assertions, no loosened `atol`/`rtol`, no hollow/tautological tests (copying buggy implementation logic into assertions), no unauthorized `hold-last` inside narrow `except` blocks, no unauthorized `skip`/`skipif`/`importorskip`, and no `# noqa`/`# ruff: noqa` suppressions.
   4. **Duplication & scope discipline:** No re-implementation of shared functions already in `src/<pkg>/shared/funcs/`, and no edits outside declared allowed paths.
      - New issues inside allowed paths: `CONDITIONAL` or `BLOCK` / Pre-existing issues outside allowed paths: separate as `DEFER` (`STATE/HANDOFF.md` + Git Issue if needed).
