@@ -766,11 +766,11 @@ def _check_noqa_lines(file_path: Path, rel: Path) -> list[GateFinding]:
             continue
         codes = {c.strip().upper() for c in raw_codes.split(",") if c.strip()}
         blocked = sorted(codes & FORBIDDEN_NOQA_CODES)
-        if blocked:
+        for code in blocked:
             findings.append(
                 GateFinding(
-                    fingerprint=make_finding_key(rel, "NOQA_FORBIDDEN", ",".join(blocked)),
-                    message=f"{rel}:{lineno}: forbidden '# noqa' for {blocked}",
+                    fingerprint=make_finding_key(rel, "NOQA_FORBIDDEN", code),
+                    message=f"{rel}:{lineno}: forbidden '# noqa' for '{code}'",
                 )
             )
     return findings

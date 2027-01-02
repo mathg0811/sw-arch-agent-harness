@@ -21,7 +21,6 @@ NON_BASELINABLE_GATES = frozenset(
 
 _ALLOWED_TOP_LEVEL_KEYS = frozenset({"schema_version", "gates", "max_lines"})
 _PATH_LINENO_RE = re.compile(r"^([^:]+):\d+:(.+)$")
-_LINE_BUDGET_RE = re.compile(r"^(.+?): (\d+) lines \(limit: (\d+)\)$")
 _CONSECUTIVE_SPLIT_RE = re.compile(
     r"^consecutive numbered split files for '([^']+)': \['([^']+)'"
 )
@@ -75,15 +74,6 @@ def normalize_violation_fingerprint(raw: str) -> str:
     if match:
         return f"{match.group(1)}:{match.group(2)}"
     return posix_text
-
-
-def parse_line_budget_violation(raw: str) -> tuple[str, int, int] | None:
-    """Parse '<path>: <N> lines (limit: <M>)' violations into (posix_path, actual, limit)."""
-    posix_text = raw.replace("\\", "/")
-    match = _LINE_BUDGET_RE.match(posix_text)
-    if not match:
-        return None
-    return match.group(1), int(match.group(2)), int(match.group(3))
 
 
 def _validate_positive_int(raw: object, *, label: str, min_value: int = 1) -> int:

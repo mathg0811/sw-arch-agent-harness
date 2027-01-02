@@ -29,4 +29,5 @@ To avoid high false-positive rates and excessive maintenance overhead, the items
 - Hollow or tautological assertion tests
 - `hold-last` workarounds hidden inside narrow exception types (`except ValueError:`)
 - Copy-pasted helper code with renamed functions, minor syntactic edits, or duplicated classes/model definitions across modules
+- Further drift in an already-baselined mismatched signature (e.g., adding a second extra parameter to a baselined `PARAM_MISMATCH`, which shares the same `<path> | <RULE_ID> | <target>` key until resolved)
 - Mixed-library I/O calls (`cv2.imread`, `cv2.VideoCapture`, `np.load`, `torch.load`, `pd.read_csv`), inference runtime placement inside `_funcs/`, and framework types aliased in `_funcs/` then re-exported through `api.py` (revisited for optional project gates in H3 per `ADR-0004`)

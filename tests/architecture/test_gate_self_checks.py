@@ -1175,3 +1175,43 @@ def test_issue35_baseline_v2_ignores_message_wording_changes(tmp_path: Path) -> 
     assert build_snapshot_baseline({"LAYER_BOUNDARIES": current_lb}).gates == {
         "LAYER_BOUNDARIES": baseline.gates["LAYER_BOUNDARIES"]
     }
+
+
+def test_pr36_partial_cleanup_of_noqa_codes_and_unknown_errors_tightens_baseline(
+    tmp_path: Path,
+) -> None:
+    pkg_root = _init_minimal_valid_repo(tmp_path)
+    _write(pkg_root / "shared" / "errors.py", "class InvalidInputError(Exception):\n    pass\n")
+    noqa_file = pkg_root / "modules" / "legacy" / "_funcs" / "ops.py"
+    noqa_line = "X = 1  #" + " noqa: C901, PLR0912\n"
+    _write(noqa_file, noqa_line)
+    contract_file = tmp_path / "contracts" / "legacy.md"
+    spec = {
+        "module": "legacy",
+        "version": "1.0.0",
+        "exports": ["run"],
+        "functions": {
+            "run": {"params": [], "param_types": {}, "defaults": {}, "returns": "int"}
+        },
+        "errors": ["BadErrA", "BadErrB"],
+    }
+    _write(contract_file, f"# legacy\n```json\n{json.dumps(spec)}\n```\n")
+
+    assert baseline_main(["--generate", str(tmp_path)]) == 0
+    raw = json.loads((tmp_path / BASELINE_REL_PATH).read_text(encoding="utf-8"))
+    assert len(raw["gates"]["NO_SILENT_EXCEPT_OR_NOQA"]) == 2
+    assert len(raw["gates"]["CONTRACT_SPEC_ALIGNMENT"]) == 2
+
+    # Removing one noqa code and one unknown error passes and prunes monotonically
+    _write(noqa_file, "X = 1  #" + " noqa: PLR0912\n")
+    spec["errors"] = ["BadErrB"]
+    _write(contract_file, f"# legacy\n```json\n{json.dumps(spec)}\n```\n")
+    assert arch_main([str(tmp_path)]) == 0
+    assert baseline_main(["--prune", str(tmp_path)]) == 0
+    raw_after = json.loads((tmp_path / BASELINE_REL_PATH).read_text(encoding="utf-8"))
+    assert list(raw_after["gates"]["NO_SILENT_EXCEPT_OR_NOQA"]) == [
+        "src/demo_pkg/modules/legacy/_funcs/ops.py | NOQA_FORBIDDEN | PLR0912"
+    ]
+    assert list(raw_after["gates"]["CONTRACT_SPEC_ALIGNMENT"]) == [
+        "contracts/legacy.md | UNKNOWN_ERROR | BadErrB"
+    ]

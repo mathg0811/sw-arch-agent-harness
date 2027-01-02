@@ -56,3 +56,4 @@ apps/sample_app/main.py  [Load immutable AppConfig & assemble adapter once at st
   - `docs/adr/0002-architecture-gate-scope-and-false-positive-boundaries.md`
   - `docs/adr/0003-tiered-merge-policy-and-h1-closure.md`
   - `docs/adr/0004-external-dependency-tiers-and-adapter-boundaries.md`
+  - `docs/adr/0005-whole-invariant-self-check-evidence.md`

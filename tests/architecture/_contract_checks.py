@@ -359,14 +359,14 @@ def _verify_contract_metadata(
         return findings
     known_errors = _extract_shared_error_names(shared_errors_file)
     if known_errors is not None:
-        unknown = [e for e in spec_errors if e not in known_errors]
-        if unknown:
+        unknown = sorted(e for e in spec_errors if e not in known_errors)
+        for err_name in unknown:
             findings.append(
                 _cf_finding(
                     contract_rel,
                     "UNKNOWN_ERROR",
-                    ",".join(sorted(unknown)),
-                    f"contracts/{contract_file.name}: unknown contract-spec.errors {unknown} "
+                    err_name,
+                    f"contracts/{contract_file.name}: unknown contract-spec.errors '{err_name}' "
                     f"(not defined in shared/errors.py)",
                 )
             )
