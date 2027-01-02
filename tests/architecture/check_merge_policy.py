@@ -15,6 +15,7 @@ PROTECTED_PREFIXES = (
     "tests/architecture/",
     "tests/contracts/",
 )
+PROTECTED_SHARED_FILES = frozenset({"types.py", "errors.py"})
 _HEADING_RE = re.compile(r"^#{1,3}\s+.+")
 
 
@@ -32,7 +33,15 @@ def is_protected_path(raw_path: str) -> bool:
         return True
     if any(normalized.startswith(prefix) for prefix in PROTECTED_PREFIXES):
         return True
-    return PurePosixPath(normalized).name == "conftest.py"
+    pure = PurePosixPath(normalized)
+    if (
+        len(pure.parts) == 4
+        and pure.parts[0] == "src"
+        and pure.parts[2] == "shared"
+        and pure.parts[3] in PROTECTED_SHARED_FILES
+    ):
+        return True
+    return pure.name == "conftest.py"
 
 
 def _extract_diff_md_path(line: str) -> str | None:

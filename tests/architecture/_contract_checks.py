@@ -7,9 +7,9 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from tests.architecture._checks import (
-    SKIP_DIRS,
     dir_has_py_files,
     find_package_root,
+    is_skipped_rel_path,
     read_utf8_text,
 )
 
@@ -459,7 +459,7 @@ def _inspect_test_weakening(tree: ast.Module, rel: Path, allow_skip: bool) -> li
 def _inspect_conftest_files(repo_root: Path) -> list[str]:
     violations: list[str] = []
     for path in sorted(repo_root.rglob("conftest.py")):
-        if any(part in SKIP_DIRS for part in path.parts):
+        if is_skipped_rel_path(path, repo_root):
             continue
         rel = path.relative_to(repo_root)
         text = read_utf8_text(path)

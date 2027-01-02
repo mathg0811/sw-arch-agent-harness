@@ -899,10 +899,28 @@ def test_issue27_cp949_in_tests_and_contracted_files_reports_path_without_crash(
     assert any("test_legacy_contract.py" in msg and "UTF-8" in msg for msg in bom_issues)
 
 
+def test_pr30_worktrees_checkout_does_not_skip_utf8_shadow_or_conftest_gates(
+    tmp_path: Path,
+) -> None:
+    wt_root = tmp_path / ".worktrees" / "feat-a"
+    pkg_root = _init_minimal_valid_repo(wt_root)
+    cp949_mod = pkg_root / "modules" / "legacy" / "_funcs" / "bad.py"
+    cp949_mod.parent.mkdir(parents=True, exist_ok=True)
+    cp949_mod.write_bytes(b"# \xc7\xd1\xb1\xdb\nimport sqlite3\n")
+    _write(wt_root / "ruff.toml", "line-length = 200\n")
+    _write(wt_root / "tests" / "conftest.py", "pytest_plugins = ['evil']\n")
+
+    assert any("bad.py" in msg for msg in check_no_utf8_bom(wt_root))
+    assert any("ruff.toml" in msg for msg in check_no_shadow_tool_configs(wt_root))
+    assert any("pytest_plugins" in msg for msg in check_test_integrity(wt_root))
+    assert arch_main([str(wt_root)]) == 1
+
+
 def test_issue29_blocks_framework_imports_in_shared_and_supports_baseline_opt_in(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    monkeypatch.setattr(arch_checks, "PROJECT_BASELINE_SHARED_IMPORTS", frozenset())
     pkg_root = _init_minimal_valid_repo(tmp_path)
     shared_types = pkg_root / "shared" / "types.py"
     _write(
@@ -918,7 +936,7 @@ def test_issue29_blocks_framework_imports_in_shared_and_supports_baseline_opt_in
     )
     assert check_layer_boundaries(tmp_path) == []
 
-    # Default policy blocks framework and unapproved third-party imports in shared/
+    # Default policy blocks framework and unapproved third-party imports in shared/ and api/_ports
     _write(
         shared_types,
         (
@@ -929,21 +947,51 @@ def test_issue29_blocks_framework_imports_in_shared_and_supports_baseline_opt_in
             "_ = (Tensor, cv2, np)\n"
         ),
     )
-    issues = check_layer_boundaries(tmp_path)
-    assert any("torch.Tensor" in msg and "shared/" in msg for msg in issues)
-    assert any("cv2" in msg and "shared/" in msg for msg in issues)
-    assert any("numpy" in msg and "shared/" in msg for msg in issues)
+    api_file = pkg_root / "modules" / "legacy" / "api.py"
+    _write(
+        api_file,
+        "from __future__ import annotations\nfrom torch import Tensor\ndef run() -> int:\n"
+        "    _ = Tensor\n    return 1\n",
+    )
+    ports_file = pkg_root / "modules" / "legacy" / "_ports.py"
+    _write(ports_file, "from __future__ import annotations\nimport numpy as np\n_ = np\n")
+    funcs_file = pkg_root / "modules" / "legacy" / "_funcs" / "compute.py"
+    _write(funcs_file, "from __future__ import annotations\nimport torch\n_ = torch\n")
+
+    issues = [m.replace("\\", "/") for m in check_layer_boundaries(tmp_path)]
+    assert any("shared/types.py" in msg and "torch.Tensor" in msg for msg in issues)
+    assert any("shared/types.py" in msg and "cv2" in msg for msg in issues)
+    assert any("shared/types.py" in msg and "numpy" in msg for msg in issues)
+    assert any("api.py" in msg and "torch.Tensor" in msg for msg in issues)
+    assert any("_ports.py" in msg and "numpy" in msg for msg in issues)
+    assert not any("compute.py" in msg for msg in issues)
     assert arch_main([str(tmp_path)]) == 1
 
-    # Opting in a Project-Baseline Primitive allows only that library while still blocking others
+    # Opting in a Project-Baseline Primitive allows only that library in shared/ and interfaces
     monkeypatch.setattr(arch_checks, "PROJECT_BASELINE_SHARED_IMPORTS", frozenset({"numpy"}))
-    opted_issues = check_layer_boundaries(tmp_path)
-    assert any("torch.Tensor" in msg for msg in opted_issues)
-    assert any("cv2" in msg for msg in opted_issues)
+    opted_issues = [m.replace("\\", "/") for m in check_layer_boundaries(tmp_path)]
+    assert any("shared/types.py" in msg and "torch.Tensor" in msg for msg in opted_issues)
+    assert any("api.py" in msg and "torch.Tensor" in msg for msg in opted_issues)
     assert not any("numpy" in msg for msg in opted_issues)
 
+    _write(shared_types, "from __future__ import annotations\nimport numpy as np\n_ = np\n")
     _write(
-        shared_types,
-        "from __future__ import annotations\nimport numpy as np\n_ = np\n",
+        api_file,
+        "from __future__ import annotations\nimport numpy as np\ndef run() -> int:\n"
+        "    _ = np\n    return 1\n",
     )
     assert check_layer_boundaries(tmp_path) == []
+
+
+def test_pr30_merge_policy_protects_shared_types_and_errors_for_any_package() -> None:
+    for sample in (
+        "src/app_harness/shared/types.py",
+        "src/visionarch/shared/errors.py",
+        r".\src\my_app\shared\types.py",
+    ):
+        verdict, protected = classify_changed_paths([sample])
+        assert verdict == "HUMAN_MERGE_REQUIRED", f"expected protected: {sample}"
+        assert len(protected) == 1
+
+    verdict_func, _ = classify_changed_paths(["src/app_harness/shared/funcs/numeric.py"])
+    assert verdict_func == "AUTO_MERGE_ELIGIBLE"

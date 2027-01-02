@@ -59,7 +59,7 @@ cp "$HARNESS_DIR/tests/architecture/check_merge_policy.py" ./tests/architecture/
 **Mandatory Step 0 (Before Running Step 1 — Zero Contradictions):**
 Edit the copied `AGENTS.md` and `.agents/coder.md` once so every instruction matches your actual host and gate command:
 1. `AGENTS.md` §1: Replace `src/<pkg>/{apps,modules,adapters,shared}/` with your target directory mapping (e.g., §2 below).
-2. `AGENTS.md` §0 / §4 / §5 and `.agents/coder.md` §6: Replace uninstalled Python CI commands with `./scripts/check_gates.sh`, replace `gh` CLI commands with standard `git` + host PR UI (on non-GitHub hosts), and remove references to omitted `.github/` templates or `tests/<layer>/README.md` if not copied (logging drift in `STATE/HANDOFF.md` instead).
+2. `AGENTS.md` §0 / §4 / §5 and `.agents/coder.md` §6: Replace uninstalled Python CI commands with `./scripts/check_gates.sh`, replace `gh` CLI commands with standard `git` + host PR UI (on non-GitHub hosts), and remove references to omitted `.github/` templates or `tests/<layer>/README.md` if not copied (logging drift in `STATE/HANDOFF.md` instead). If you copied `tests/architecture/check_merge_policy.py`, add `"scripts/check_gates.sh"` to `PROTECTED_EXACT` so edits to the gate script require human merge.
 3. Verify zero broken paths or uninstalled gate commands remain before handing off to an agent.
 
 ---

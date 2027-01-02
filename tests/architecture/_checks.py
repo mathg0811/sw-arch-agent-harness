@@ -140,6 +140,11 @@ def dir_has_py_files(directory: Path) -> bool:
     return any(p for p in directory.rglob("*.py") if "__pycache__" not in p.parts)
 
 
+def is_skipped_rel_path(path: Path, repo_root: Path) -> bool:
+    """Return True if any path segment relative to repo_root is in SKIP_DIRS."""
+    return any(part in SKIP_DIRS for part in path.relative_to(repo_root).parts)
+
+
 def read_utf8_text(file_path: Path) -> str | None:
     """Read UTF-8 text or return None on decode error (reported by NO_UTF8_BOM gate)."""
     try:
@@ -287,6 +292,11 @@ def _is_allowed_shared_external(root_pkg: str) -> bool:
     )
 
 
+def _is_module_interface_file(file_path: Path, pkg_root: Path) -> bool:
+    rel_parts = file_path.relative_to(pkg_root / "modules").parts
+    return "_funcs" not in rel_parts
+
+
 def check_layer_boundaries(repo_root: Path) -> list[str]:
     pkg_root = find_package_root(repo_root)
     if pkg_root is None:
@@ -303,6 +313,7 @@ def check_layer_boundaries(repo_root: Path) -> list[str]:
     for layer, forbidden in rules.items():
         for file_path in iter_layer_py_files(repo_root, layer):
             rel = file_path.relative_to(repo_root)
+            is_mod_iface = layer == "modules" and _is_module_interface_file(file_path, pkg_root)
             for target, lineno in resolve_imports(file_path, src_root, pkg_root.name):
                 root_pkg = target.split(".")[0] if target else ""
                 if root_pkg in forbidden:
@@ -317,6 +328,16 @@ def check_layer_boundaries(repo_root: Path) -> list[str]:
                     violations.append(
                         f"{rel}:{lineno}: third-party/framework import '{target}' forbidden in "
                         f"shared/ (only stdlib or PROJECT_BASELINE_SHARED_IMPORTS allowed)"
+                    )
+                elif (
+                    is_mod_iface
+                    and root_pkg != "modules"
+                    and not _is_allowed_shared_external(root_pkg)
+                ):
+                    violations.append(
+                        f"{rel}:{lineno}: third-party/framework import '{target}' forbidden in "
+                        f"module interface outside _funcs/ (move Tier 2/3 compute into _funcs/ "
+                        f"or opt in PROJECT_BASELINE_SHARED_IMPORTS)"
                     )
     return violations
 
@@ -734,7 +755,7 @@ def check_no_duplicate_helper_functions(repo_root: Path) -> list[str]:
 def check_no_shadow_tool_configs(repo_root: Path) -> list[str]:
     violations: list[str] = []
     for path in sorted(repo_root.rglob("*")):
-        if any(part in SKIP_DIRS for part in path.parts):
+        if is_skipped_rel_path(path, repo_root):
             continue
         if path.is_file() and path.name in FORBIDDEN_SHADOW_CONFIGS:
             rel = path.relative_to(repo_root)
@@ -749,7 +770,7 @@ def check_no_utf8_bom(repo_root: Path) -> list[str]:
     violations: list[str] = []
     for suffix in ("*.py", "*.md", "*.toml", "*.yml", "*.yaml"):
         for path in sorted(repo_root.rglob(suffix)):
-            if any(part in SKIP_DIRS for part in path.parts):
+            if is_skipped_rel_path(path, repo_root):
                 continue
             raw_bytes = path.read_bytes()
             rel = path.relative_to(repo_root)
