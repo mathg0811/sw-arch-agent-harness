@@ -21,15 +21,11 @@ Only a single project package directory (`src/<pkg>/`, currently `src/app_harnes
 - Submodule contracts are prohibited.
 
 ## 2. Dependency & Duplication Prevention Rules
-- Allowed direction: `apps` -> `modules` / `adapters` -> `shared` (direct `modules <-> adapters` imports, circular module dependencies, and `apps -> modules/*/_*` imports are prohibited).
-- Environment variables (`os.environ`, `os.getenv`): MUST be read only at `apps/` entry points and injected as an immutable `Config`. Direct reads inside `modules/`, `adapters/`, or `shared/` are prohibited.
-- External I/O (`sqlite3`, `urllib`, `requests`, `socket`, `subprocess`, file writes, etc.): Allowed ONLY in `adapters/` (and config file loading in `apps/*/config.py`). Direct calls inside `modules/`, `shared/`, or `apps/*/flow.py` are prohibited.
-- **Shared function pre-lookup:** Before writing any new utility or computation helper, check `shared/funcs/` first to prevent duplicate implementations.
-- **External dependency boundary (4 tiers — keep core small, prefer proven libraries over low-level reimplementation):**
-  1. **Contracts / `shared/` / Module Interfaces / Config:** Stdlib and neutral data primitives only (`shared/` and module files outside `modules/*/_funcs/` — `api.py`, `_ports.py`, `__init__.py` — are mechanically restricted to `sys.stdlib_module_names | PROJECT_BASELINE_SHARED_IMPORTS`); NEVER leak framework/runtime types (`torch`, `cv2`, cloud SDKs, `onnxruntime`). Domain projects may opt in a **Project-Baseline Primitive** (e.g., `numpy`, `pyarrow`) per the procedure in `contracts/_shared.md` §1; internal compute acceleration stays unrestricted inside `modules/*/_funcs/` and `adapters/`.
-  2. **Pure standard compute (`numpy`, `scipy`, pure `cv2` math/image ops):** Use directly inside `modules/*/_funcs/` without pointless adapter wrappers (I/O APIs of the same library, e.g., `cv2.VideoCapture`/`imread`, stay in `adapters/`).
-  3. **Single-module-owned heavy frameworks (e.g., `torch` in 1 module):** The module itself is the replacement unit — allowed directly inside `modules/*/_funcs/` ONLY if unexposed in contracts/`api.py`/`_ports.py`, isolated via optional extras/packages, and owned by a single module.
-  4. **Shared across 2+ modules, stateful runtimes, external I/O, or separate Git apps:** MUST live behind `adapters/` and be injected via `_ports.py`.
+- **Layer direction, env & I/O (gate-enforced):** `apps` -> `modules` / `adapters` -> `shared`; read env vars only in `apps/`; restrict external I/O to `adapters/` (and config file loading in `apps/*/config.py`). Check `shared/funcs/` before adding helpers.
+- **External dependency boundary (by role, not consumer count):**
+  - **Pure in-memory compute (`numpy`, `scipy`, pure `cv2` math, `torch` training/eval ops):** Place inside `modules/*/_funcs/` regardless of how many modules use it (no pointless pass-through wrappers). When 2+ modules share a heavy compute library, review extras, version ownership, and shared helpers rather than wrapping it in an adapter.
+  - **External I/O, side effects, hardware, replaceable stateful runtimes/inference sessions, or separate Git apps:** Isolate behind `adapters/` and inject via `_ports.py` (e.g., checkpoint/dataset loaders, `cv2.VideoCapture`/`imread`, `onnxruntime`/TensorRT sessions).
+  - **Boundary types (`contracts/`, `shared/`, `api.py`, `_ports.py`, `__init__.py`, config):** Stdlib and neutral primitives only by default (`[tool.arch_harness] boundary_primitives` opt-in procedure in `contracts/_shared.md` §1).
 
 ## 3. Absolute Prohibitions (Stop Immediately and Report if Required)
 1. Unapproved changes to `contracts/*` or any public signature, endpoint, unit, coordinate system, or error code.
@@ -39,8 +35,7 @@ Only a single project package directory (`src/<pkg>/`, currently `src/app_harnes
 
 ## 4. Over-Engineering Brakes & Circuit Breaker
 - **Minimal-change principle:** Do not add unrequested abstractions, single-use wrappers, or unnecessary option flags.
-- **Physical caps:** Under `src/`, single file <= 500 lines, cyclomatic complexity (`C901`) <= 10, branches (`PLR0912`) <= 12, arguments (`PLR0913`) <= 6, statements (`PLR0915`) <= 50. Meaningless numbered split filenames (`part_0.py`, etc.) and duplicate helper functions are prohibited.
-  - When a cap is reached, **first resolve it by meaningful responsibility separation within allowed paths (`_funcs/`, etc.)**. If clean separation cannot resolve it, **stop immediately, report**, and propose a Git Issue using `.github/ISSUE_TEMPLATE/architecture_drift.md`.
+- **Physical caps (gate-enforced):** Under `src/`, file <= 500 lines, `C901<=10`, `PLR0912<=12`, `PLR0913<=6`, `PLR0915<=50`; no numbered split filenames or duplicate helpers. Resolve via clean `_funcs/` separation first; if impossible, stop and propose `.github/ISSUE_TEMPLATE/architecture_drift.md`.
 - **Circuit breaker:** If the same failure remains unresolved after **3 consecutive** fix attempts, stop immediately, report, and propose a Git Issue.
 
 ## 5. Pre-Work 4-Line Declaration, New Module Procedure & Drift Handling

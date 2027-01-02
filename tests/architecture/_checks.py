@@ -3,12 +3,12 @@ from __future__ import annotations
 import ast
 import re
 import sys
+from dataclasses import dataclass
 from pathlib import Path
 
+from tests.architecture._config import ArchHarnessConfigError, load_arch_config
+
 ALLOWED_LAYERS = frozenset({"apps", "modules", "adapters", "shared"})
-# Opt-in market-standard data primitive libraries permitted in src/<pkg>/shared/
-# (e.g., {"numpy"} for Vision/AI after ADR approval and contracts/_shared.md invariants).
-PROJECT_BASELINE_SHARED_IMPORTS: frozenset[str] = frozenset()
 SKIP_DIRS = frozenset(
     {
         ".venv",
@@ -283,12 +283,15 @@ def _collect_root_local_modules(repo_root: Path) -> set[str]:
     return local_names
 
 
-def _is_allowed_shared_external(root_pkg: str) -> bool:
+def _is_allowed_boundary_external(
+    root_pkg: str,
+    boundary_primitives: frozenset[str],
+) -> bool:
     return (
         not root_pkg
         or root_pkg == "shared"
         or root_pkg in sys.stdlib_module_names
-        or root_pkg in PROJECT_BASELINE_SHARED_IMPORTS
+        or root_pkg in boundary_primitives
     )
 
 
@@ -297,12 +300,65 @@ def _is_module_interface_file(file_path: Path, pkg_root: Path) -> bool:
     return "_funcs" not in rel_parts
 
 
+@dataclass(frozen=True, slots=True)
+class _BoundaryContext:
+    repo_root: Path
+    pkg_root: Path
+    root_locals: set[str]
+    boundary_primitives: frozenset[str]
+
+
+def _check_file_layer_boundaries(
+    file_path: Path,
+    layer: str,
+    forbidden: tuple[str, ...],
+    ctx: _BoundaryContext,
+) -> list[str]:
+    violations: list[str] = []
+    rel = file_path.relative_to(ctx.repo_root)
+    is_mod_iface = layer == "modules" and _is_module_interface_file(file_path, ctx.pkg_root)
+    for target, lineno in resolve_imports(file_path, ctx.repo_root / "src", ctx.pkg_root.name):
+        root_pkg = target.split(".")[0] if target else ""
+        if root_pkg in forbidden:
+            violations.append(
+                f"{rel}:{lineno}: forbidden {layer}->{root_pkg} import '{target}'"
+            )
+        elif root_pkg in ctx.root_locals:
+            violations.append(f"{rel}:{lineno}: forbidden repo-root local import '{target}'")
+        elif layer == "shared" and not _is_allowed_boundary_external(
+            root_pkg, ctx.boundary_primitives
+        ):
+            violations.append(
+                f"{rel}:{lineno}: third-party/framework import '{target}' forbidden in "
+                f"shared/ (only stdlib or [tool.arch_harness] boundary_primitives allowed)"
+            )
+        elif (
+            is_mod_iface
+            and root_pkg != "modules"
+            and not _is_allowed_boundary_external(root_pkg, ctx.boundary_primitives)
+        ):
+            violations.append(
+                f"{rel}:{lineno}: third-party/framework import '{target}' forbidden in "
+                f"module interface outside _funcs/ (move pure compute into _funcs/ "
+                f"or declare in [tool.arch_harness] boundary_primitives)"
+            )
+    return violations
+
+
 def check_layer_boundaries(repo_root: Path) -> list[str]:
     pkg_root = find_package_root(repo_root)
     if pkg_root is None:
         return ["cannot determine single package under src/"]
-    src_root = repo_root / "src"
-    root_locals = _collect_root_local_modules(repo_root)
+    try:
+        config = load_arch_config(repo_root)
+    except ArchHarnessConfigError as exc:
+        return [f"pyproject.toml: {exc}"]
+    ctx = _BoundaryContext(
+        repo_root=repo_root,
+        pkg_root=pkg_root,
+        root_locals=_collect_root_local_modules(repo_root),
+        boundary_primitives=config.boundary_primitives,
+    )
     rules: dict[str, tuple[str, ...]] = {
         "apps": (),
         "modules": ("apps", "adapters"),
@@ -312,33 +368,7 @@ def check_layer_boundaries(repo_root: Path) -> list[str]:
     violations: list[str] = []
     for layer, forbidden in rules.items():
         for file_path in iter_layer_py_files(repo_root, layer):
-            rel = file_path.relative_to(repo_root)
-            is_mod_iface = layer == "modules" and _is_module_interface_file(file_path, pkg_root)
-            for target, lineno in resolve_imports(file_path, src_root, pkg_root.name):
-                root_pkg = target.split(".")[0] if target else ""
-                if root_pkg in forbidden:
-                    violations.append(
-                        f"{rel}:{lineno}: forbidden {layer}->{root_pkg} import '{target}'"
-                    )
-                elif root_pkg in root_locals:
-                    violations.append(
-                        f"{rel}:{lineno}: forbidden repo-root local import '{target}'"
-                    )
-                elif layer == "shared" and not _is_allowed_shared_external(root_pkg):
-                    violations.append(
-                        f"{rel}:{lineno}: third-party/framework import '{target}' forbidden in "
-                        f"shared/ (only stdlib or PROJECT_BASELINE_SHARED_IMPORTS allowed)"
-                    )
-                elif (
-                    is_mod_iface
-                    and root_pkg != "modules"
-                    and not _is_allowed_shared_external(root_pkg)
-                ):
-                    violations.append(
-                        f"{rel}:{lineno}: third-party/framework import '{target}' forbidden in "
-                        f"module interface outside _funcs/ (move Tier 2/3 compute into _funcs/ "
-                        f"or opt in PROJECT_BASELINE_SHARED_IMPORTS)"
-                    )
+            violations.extend(_check_file_layer_boundaries(file_path, layer, forbidden, ctx))
     return violations
 
 

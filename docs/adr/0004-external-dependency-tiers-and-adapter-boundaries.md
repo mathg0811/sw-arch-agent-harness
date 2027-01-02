@@ -1,30 +1,34 @@
-# ADR-0004: 4-Tier External Dependency Boundaries and Single-Source-of-Truth Rule Consolidation
+# ADR-0004: Role-Based External Dependency Boundaries, Config Separation, and Rule Consolidation
 
-- **Date:** `2026-12-29`
+- **Date:** `2026-12-29` *(amended `2027-01-02` for Issues #31 and #32.1)*
 - **Status:** Accepted
 - **Scope:** `apps` | `modules` | `adapters` | `contracts` | `agents`
 
 ## 1. Context
-- A blanket "isolate all external libraries behind `adapters/`" rule creates two failure modes in real AI/Vision and data applications:
-  1. **Adapter over-engineering:** Wrapping market-standard stateless compute primitives (`numpy`, `scipy`, pure `cv2` image transforms) adds boilerplate without realistic replacement value.
-  2. **Boundary leakage:** Without explicit tiers, framework types (`torch.Tensor`, `onnxruntime.InferenceSession`, cloud SDK clients) leak into `contracts/`, `shared/`, and configs, or get imported directly across multiple modules.
-- In addition, referencing ADRs from `AGENTS.md` as required context risks fragmenting active rules across multiple documents and forcing agents to chase rationale files to know what is permitted.
+- A blanket "isolate all external libraries behind `adapters/`" rule creates two failure modes in AI/Vision and data applications:
+  1. **Adapter over-engineering:** Wrapping stateless compute primitives (`numpy`, `scipy`, pure `cv2` transforms, `torch` math) adds boilerplate without realistic replacement value.
+  2. **Boundary leakage:** Without clear boundary checks, framework types (`torch.Tensor`, `onnxruntime.InferenceSession`, cloud SDK clients) leak into `contracts/`, `shared/`, `api.py`, `_ports.py`, and configs.
+- An earlier draft used **consumer module count** (1 module vs. 2+ modules) to force heavy libraries behind `adapters/`. In practice, separate training and evaluation modules both perform pure `torch` computation, so a consumer-count rule pushes domain math into adapters or encourages pass-through wrappers.
+- Storing project-specific allowlist settings (`PROJECT_BASELINE_SHARED_IMPORTS`) inside `tests/architecture/_checks.py` forced downstream projects to fork gate code whenever they opted in a boundary primitive.
+- Finally, referencing ADRs from `AGENTS.md` as required context scattered active rules across documents and bloated agent context windows.
 
 ## 2. Decision
-1. **Adopt a 4-Tier External Dependency Policy** (codified directly in `AGENTS.md` §2 and `docs/ARCHITECTURE.md` §4):
-   - **Tier 1 (Contracts / `shared/` / Module Interfaces / Config):** Zero framework leakage — stdlib and neutral data primitives only by default, enforced mechanically across `shared/` and module files outside `modules/*/_funcs/` via `sys.stdlib_module_names | PROJECT_BASELINE_SHARED_IMPORTS`. A general **Project-Baseline Primitive** opt-in (see `contracts/_shared.md` §1) avoids both a brittle framework blacklist and a `numpy.ndarray`-only special case, while leaving internal compute acceleration (e.g., GPU tensors, C++/CUDA kernels) unrestricted inside `modules/*/_funcs/` and keeping stateful runtimes behind `adapters/`.
-   - **Tier 2 (Market-Standard Pure Compute):** Direct use of `numpy`, `scipy`, and pure `cv2` math/geometry ops inside `modules/*/_funcs/` without adapter wrappers; I/O APIs of the same library (e.g., `cv2.VideoCapture`, `imread`) remain strictly in Tier 4 (`adapters/`).
-   - **Tier 3 (Single-Module Heavy Frameworks):** A heavy library used by only one module (e.g., `torch` in a training module) needs no redundant adapter layer if it stays hidden from contracts, is isolated via optional extras/packages, and is promoted to Tier 4 the moment a second module requires it.
-   - **Tier 4 (Shared / Stateful / External I/O / Standalone Apps):** Mandatory isolation behind `adapters/` and `_ports.py` Protocols.
-2. **Keep Core Small & Spin Out Large Subsystems:** Prefer proven standard libraries over low-level reimplementation; when a subsystem grows into an independent product/deployment boundary, split it into a separate Git repository/app and consume it via an adapter.
-3. **Single Source of Truth for Active Rules:** Active rules live self-contained in `AGENTS.md`, `.agents/`, and `contracts/`. `docs/adr/` stores historical rationale, rejected alternatives, and re-evaluation triggers only.
+1. **Place External Libraries by Role & Side Effects — Not Consumer Count** (active rule in `AGENTS.md` §2 and `docs/ARCHITECTURE.md` §4):
+   - **Boundary Types (`contracts/`, `shared/`, `modules/*/{api,_ports,__init__}.py`, Config):** Stdlib and neutral data primitives only by default, enforced mechanically via `sys.stdlib_module_names | [tool.arch_harness].boundary_primitives`. Project-Baseline Primitive opt-in procedure lives in `contracts/_shared.md` §1.
+   - **Pure In-Memory Compute (`modules/*/_funcs/`):** `numpy`, `scipy`, pure `cv2` math/geometry ops, and `torch` math/loss/model computation stay inside `_funcs/` regardless of how many modules use them. When 2+ modules share a heavy compute library, review optional extras, version ownership, and shared helper extraction rather than wrapping it in an adapter.
+   - **External I/O, Side Effects, Hardware, Replaceable Stateful Runtimes & Standalone Apps (`adapters/` via `_ports.py`):** File/DB/HTTP/cloud SDKs, `cv2.VideoCapture`/`imread`, checkpoint/dataset loaders (`torch.load`/`save`, `np.load`), swappable inference sessions (`onnxruntime`, TensorRT), and separate Git apps MUST stay behind `adapters/`.
+   - **Model-weights tie-breaker:** Model computation owned and trained by a module stays in `_funcs/` (with checkpoint/dataset I/O in `adapters/`); a loaded inference session exposed as a swappable runtime lives in `adapters/`.
+2. **Separate Project Settings from Gate Code:** Read `boundary_primitives` from protected `pyproject.toml` (`[tool.arch_harness]`) with Fail-Fast validation (`tests/architecture/_config.py`), leaving gate code identical across adopting projects.
+3. **Keep Core Small & Single Source of Truth:** Active rules live self-contained and concise in `AGENTS.md`, `.agents/`, and `contracts/` (gate-enforced rules summarized in 1 line to limit context bloat). `docs/adr/` stores decision history, rejected alternatives, and re-evaluation triggers only.
 
 ## 3. Alternatives Rejected
 - **Wrap every third-party library in `adapters/`:** Produces thin pass-through wrappers around `numpy`/`cv2.resize` that bloat codebases without reducing coupling.
-- **Maintain a hardcoded framework blacklist in `shared/` or special-case only `numpy.ndarray`:** Blacklists go stale as new ML/cloud SDKs appear, while an `ndarray`-only exception fails to generalize to other domains (e.g., `pyarrow` in data pipelines). An explicit allowlist (`stdlib | PROJECT_BASELINE_SHARED_IMPORTS`) closes the gap mechanically with clean project-level opt-in.
-- **Allow arbitrary direct third-party imports across all modules:** Leaks framework types into contracts and spreads runtime/I/O coupling across modules, making upgrades or backend swaps expensive.
-- **Treat ADRs as active rule supplements:** Scatters governance across files, increasing contradiction risk and agent context overhead.
+- **Trigger `adapters/` by consumer count (old Tier 3 vs. Tier 4):** Breaks on training + evaluation sharing `torch` computation; consumer count signals coupling, not an external I/O or runtime boundary.
+- **Hardcode a framework blacklist or `PROJECT_BASELINE_SHARED_IMPORTS` inside gate code:** Blacklists go stale, `ndarray`-only rules fail to generalize (e.g., `pyarrow`), and Python-file constants force template forks per project.
+- **Treat ADRs as active rule supplements:** Scatters governance across files, increasing contradiction risk and routine agent context cost.
 
 ## 4. Consequences & Re-evaluation Triggers
-- **Benefits:** Prevents both pointless wrapper bloat and contract leakage, clarifies mixed compute/I/O libraries (`cv2`), and keeps `AGENTS.md` self-contained so agents never need to read ADRs to follow rules.
-- **Re-evaluation Trigger:** When H3 (AI inference pipeline) adds domain-specific static checks, evaluate promoting library-specific I/O methods (e.g., `cv2.imread`, `cv2.VideoCapture`, `np.load`, `torch.load`), single-owner import checks, and zero-copy GPU/device-resident tensor handoff contracts into optional project gates.
+- **Benefits:** Eliminates consumer-count contradictions, keeps template gate code unmodified across projects, keeps `AGENTS.md` concise while preserving full historical rationale here, and keeps boundary checks strict with zero extra dependencies.
+- **Re-evaluation Triggers:**
+  - **H3 (AI inference pipeline):** Document domain-specific zero-copy tensor handoff options (Python Array API / DLPack protocol or opaque adapter-owned device buffer handles) in a dedicated H3 ADR and AI contract guide (not in general `AGENTS.md`), and evaluate optional project gates for mixed-library I/O (`cv2.imread`, `cv2.VideoCapture`, `np.load`, `torch.load`) and inference-runtime placement.
+  - **After first real pilot (`MyFramework`, Issue #32.2–2.4):** Evaluate `import-linter` against the settled role-based baseline and regression suite, consider Copier for template updates once a second project adopts the harness, and perform any further evidence-based `AGENTS.md` trimming.

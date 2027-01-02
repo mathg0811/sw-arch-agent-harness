@@ -47,3 +47,8 @@ markers = [
   "sil: software-in-the-loop system tests runnable in CI virtual/simulated environments",
   "hil: hardware-in-the-loop tests requiring physical bench hardware (excluded from PR CI)",
 ]
+
+[tool.arch_harness]
+# Opt-in Project-Baseline Primitives allowed in shared/ and module interfaces outside _funcs/.
+# Adding an entry requires ADR approval and data-kind invariants in contracts/_shared.md §1.
+boundary_primitives = []

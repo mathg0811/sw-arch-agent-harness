@@ -13,6 +13,7 @@ from tests.architecture._baseline import (
     prune_baseline,
     serialize_baseline,
 )
+from tests.architecture._config import ArchHarnessConfigError, load_arch_config
 from tests.architecture._registry import GATE_REGISTRY, REPO_ROOT
 
 
@@ -117,6 +118,11 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
     target_root = Path(args.repo_root).resolve()
+    try:
+        load_arch_config(target_root)
+    except ArchHarnessConfigError as exc:
+        print(f"[ARCHITECTURE CONFIG INVALID] {exc}", file=sys.stderr)
+        return 1
 
     if args.generate:
         return _cmd_generate(target_root)
