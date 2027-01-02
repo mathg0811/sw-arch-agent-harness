@@ -6,10 +6,10 @@ from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
-from tests.architecture._checks import MAX_SRC_FILE_LINES
+from tests.architecture._checks import MAX_SRC_FILE_LINES, GateFinding
 
 BASELINE_REL_PATH = Path("tests") / "architecture" / "baseline.json"
-SUPPORTED_BASELINE_SCHEMA_VERSION = 1
+SUPPORTED_BASELINE_SCHEMA_VERSION = 2
 NON_BASELINABLE_GATES = frozenset(
     {
         "SRC_LAYOUT_ALLOWLIST",
@@ -45,10 +45,18 @@ class ArchitectureBaseline:
 
 @dataclass(frozen=True, slots=True)
 class GateEvaluation:
-    """Result of evaluating a single gate's raw violations against a baseline."""
+    """Result of evaluating a single gate's findings against a baseline."""
 
     unbaselined: list[str]
     stale_entries: list[str]
+
+
+def findings_from_messages(messages: list[str]) -> list[GateFinding]:
+    """Wrap plain message strings as GateFindings using normalized fallback fingerprints."""
+    return [
+        GateFinding(fingerprint=normalize_violation_fingerprint(msg), message=msg)
+        for msg in messages
+    ]
 
 
 def empty_baseline() -> ArchitectureBaseline:
@@ -165,7 +173,8 @@ def load_baseline(
     if isinstance(version, bool) or version != SUPPORTED_BASELINE_SCHEMA_VERSION:
         raise BaselineSchemaError(
             f"unsupported baseline schema_version={version!r} "
-            f"(expected {SUPPORTED_BASELINE_SCHEMA_VERSION})"
+            f"(expected {SUPPORTED_BASELINE_SCHEMA_VERSION}; regenerate or convert "
+            f"legacy v1 baselines to stable '<path> | <RULE_ID> | <target>' keys)"
         )
 
     gates = _validate_gates_section(raw_data.get("gates", {}), valid_gate_ids)
@@ -174,24 +183,24 @@ def load_baseline(
 
 
 def _evaluate_bloat_line_budgets(
-    raw_violations: list[str],
+    findings: list[GateFinding],
     baseline_max_lines: dict[str, int],
-) -> tuple[list[str], list[str], list[str]]:
-    other_violations: list[str] = []
+) -> tuple[list[GateFinding], list[str], list[str]]:
+    other_findings: list[GateFinding] = []
     unbaselined_line: list[str] = []
     stale_line: list[str] = []
     seen_paths: set[str] = set()
 
-    for raw in raw_violations:
-        parsed = parse_line_budget_violation(raw)
+    for finding in findings:
+        parsed = parse_line_budget_violation(finding.message)
         if parsed is None:
-            other_violations.append(raw)
+            other_findings.append(finding)
             continue
         rel_path, actual_lines, limit = parsed
         seen_paths.add(rel_path)
         allowed_max = baseline_max_lines.get(rel_path)
         if allowed_max is None:
-            unbaselined_line.append(raw)
+            unbaselined_line.append(finding.message)
         elif actual_lines > allowed_max:
             unbaselined_line.append(
                 f"{rel_path}: {actual_lines} lines exceeds baselined max_lines "
@@ -207,36 +216,36 @@ def _evaluate_bloat_line_budgets(
             stale_line.append(
                 f"max_lines:{rel_path} (resolved <= {MAX_SRC_FILE_LINES} lines)"
             )
-    return other_violations, unbaselined_line, stale_line
+    return other_findings, unbaselined_line, stale_line
 
 
-def evaluate_gate_violations(
+def evaluate_gate_findings(
     gate_id: str,
-    raw_violations: list[str],
+    findings: list[GateFinding],
     baseline: ArchitectureBaseline,
 ) -> GateEvaluation:
-    """Compare raw gate violations against the baseline ratchet."""
+    """Compare structured gate findings against the baseline ratchet."""
     if gate_id in NON_BASELINABLE_GATES:
-        return GateEvaluation(unbaselined=list(raw_violations), stale_entries=[])
+        return GateEvaluation(unbaselined=[f.message for f in findings], stale_entries=[])
 
     unbaselined: list[str] = []
     stale: list[str] = []
-    remaining = raw_violations
+    remaining = findings
 
     if gate_id == "BLOAT_AND_SPLIT_NAME_BRAKE":
         remaining, unbaselined_line, stale_line = _evaluate_bloat_line_budgets(
-            raw_violations, baseline.max_lines
+            findings, baseline.max_lines
         )
         unbaselined.extend(unbaselined_line)
         stale.extend(stale_line)
 
     allowed_counts = baseline.gates.get(gate_id, {})
     seen_counts: Counter[str] = Counter()
-    for raw in remaining:
-        fp = normalize_violation_fingerprint(raw)
+    for finding in remaining:
+        fp = finding.fingerprint
         seen_counts[fp] += 1
         if seen_counts[fp] > allowed_counts.get(fp, 0):
-            unbaselined.append(raw)
+            unbaselined.append(finding.message)
 
     for fp in sorted(allowed_counts):
         actual = seen_counts.get(fp, 0)
@@ -248,24 +257,24 @@ def evaluate_gate_violations(
 
 
 def build_snapshot_baseline(
-    gate_violations: dict[str, list[str]],
+    gate_findings: dict[str, list[GateFinding]],
 ) -> ArchitectureBaseline:
-    """Build a fresh baseline snapshot from current baselinable violations (Phase R0)."""
+    """Build a fresh baseline snapshot from current baselinable findings (Phase R0)."""
     gates: dict[str, dict[str, int]] = {}
     max_lines: dict[str, int] = {}
 
-    for gate_id, raw_list in sorted(gate_violations.items()):
+    for gate_id, findings in sorted(gate_findings.items()):
         if gate_id in NON_BASELINABLE_GATES:
             continue
         counts: Counter[str] = Counter()
-        for raw in raw_list:
+        for finding in findings:
             if gate_id == "BLOAT_AND_SPLIT_NAME_BRAKE":
-                parsed = parse_line_budget_violation(raw)
+                parsed = parse_line_budget_violation(finding.message)
                 if parsed is not None:
                     rel_path, actual_lines, _ = parsed
                     max_lines[rel_path] = max(max_lines.get(rel_path, 0), actual_lines)
                     continue
-            counts[normalize_violation_fingerprint(raw)] += 1
+            counts[finding.fingerprint] += 1
         if counts:
             gates[gate_id] = dict(sorted(counts.items()))
 
@@ -274,10 +283,10 @@ def build_snapshot_baseline(
 
 def prune_baseline(
     current: ArchitectureBaseline,
-    gate_violations: dict[str, list[str]],
+    gate_findings: dict[str, list[GateFinding]],
 ) -> ArchitectureBaseline:
     """Monotonically tighten an existing baseline (never adds or increases limits)."""
-    actual_snapshot = build_snapshot_baseline(gate_violations)
+    actual_snapshot = build_snapshot_baseline(gate_findings)
 
     tightened_gates: dict[str, dict[str, int]] = {}
     for gate_id, allowed_map in sorted(current.gates.items()):

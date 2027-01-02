@@ -13,12 +13,13 @@ from tests.architecture._baseline import (
     prune_baseline,
     serialize_baseline,
 )
+from tests.architecture._checks import GateFinding
 from tests.architecture._config import ArchHarnessConfigError, load_arch_config
 from tests.architecture._registry import GATE_REGISTRY, REPO_ROOT
 
 
-def _collect_all_violations(repo_root: Path) -> dict[str, list[str]]:
-    return {spec.gate_id: spec.check(repo_root) for spec in GATE_REGISTRY}
+def _collect_all_findings(repo_root: Path) -> dict[str, list[GateFinding]]:
+    return {spec.gate_id: spec.run_findings(repo_root) for spec in GATE_REGISTRY}
 
 
 def _cmd_generate(repo_root: Path) -> int:
@@ -31,7 +32,7 @@ def _cmd_generate(repo_root: Path) -> int:
         )
         return 1
 
-    violations_by_gate = _collect_all_violations(repo_root)
+    violations_by_gate = _collect_all_findings(repo_root)
     blocked = [
         f"{gate_id}: {len(items)} violation(s)"
         for gate_id, items in violations_by_gate.items()
@@ -77,7 +78,7 @@ def _cmd_prune(repo_root: Path) -> int:
         print(f"[BASELINE INVALID] {exc}", file=sys.stderr)
         return 1
 
-    violations_by_gate = _collect_all_violations(repo_root)
+    violations_by_gate = _collect_all_findings(repo_root)
     tightened = prune_baseline(current, violations_by_gate)
     if tightened.is_empty:
         baseline_path.unlink()

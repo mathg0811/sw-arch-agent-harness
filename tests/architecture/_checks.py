@@ -8,6 +8,20 @@ from pathlib import Path
 
 from tests.architecture._config import ArchHarnessConfigError, load_arch_config
 
+
+@dataclass(frozen=True, slots=True)
+class GateFinding:
+    """Structured gate finding decoupling baseline identity from human-readable wording."""
+
+    fingerprint: str
+    message: str
+
+
+def make_finding_key(rel_path: str | Path, rule_id: str, target: str) -> str:
+    """Build a wording-independent baseline key: '<posix_path> | <RULE_ID> | <target>'."""
+    posix_path = str(rel_path).replace("\\", "/")
+    return f"{posix_path} | {rule_id} | {target}"
+
 ALLOWED_LAYERS = frozenset({"apps", "modules", "adapters", "shared"})
 SKIP_DIRS = frozenset(
     {
@@ -295,6 +309,11 @@ def _is_allowed_boundary_external(
     )
 
 
+def _is_shared_funcs_file(file_path: Path, pkg_root: Path) -> bool:
+    rel_parts = file_path.relative_to(pkg_root / "shared").parts
+    return "funcs" in rel_parts
+
+
 def _is_module_interface_file(file_path: Path, pkg_root: Path) -> bool:
     rel_parts = file_path.relative_to(pkg_root / "modules").parts
     return "_funcs" not in rel_parts
@@ -306,6 +325,7 @@ class _BoundaryContext:
     pkg_root: Path
     root_locals: set[str]
     boundary_primitives: frozenset[str]
+    shared_compute_libraries: frozenset[str]
 
 
 def _check_file_layer_boundaries(
@@ -313,51 +333,83 @@ def _check_file_layer_boundaries(
     layer: str,
     forbidden: tuple[str, ...],
     ctx: _BoundaryContext,
-) -> list[str]:
-    violations: list[str] = []
+) -> list[GateFinding]:
+    findings: list[GateFinding] = []
     rel = file_path.relative_to(ctx.repo_root)
     is_mod_iface = layer == "modules" and _is_module_interface_file(file_path, ctx.pkg_root)
+    is_shared_funcs = layer == "shared" and _is_shared_funcs_file(file_path, ctx.pkg_root)
+    shared_allowed = (
+        ctx.boundary_primitives | ctx.shared_compute_libraries
+        if is_shared_funcs
+        else ctx.boundary_primitives
+    )
     for target, lineno in resolve_imports(file_path, ctx.repo_root / "src", ctx.pkg_root.name):
         root_pkg = target.split(".")[0] if target else ""
         if root_pkg in forbidden:
-            violations.append(
-                f"{rel}:{lineno}: forbidden {layer}->{root_pkg} import '{target}'"
+            findings.append(
+                GateFinding(
+                    fingerprint=make_finding_key(rel, "FORBIDDEN_LAYER_IMPORT", target),
+                    message=f"{rel}:{lineno}: forbidden {layer}->{root_pkg} import '{target}'",
+                )
             )
         elif root_pkg in ctx.root_locals:
-            violations.append(f"{rel}:{lineno}: forbidden repo-root local import '{target}'")
-        elif layer == "shared" and not _is_allowed_boundary_external(
-            root_pkg, ctx.boundary_primitives
-        ):
-            violations.append(
-                f"{rel}:{lineno}: third-party/framework import '{target}' forbidden in "
-                f"shared/ (only stdlib or [tool.arch_harness] boundary_primitives allowed)"
+            findings.append(
+                GateFinding(
+                    fingerprint=make_finding_key(rel, "REPO_ROOT_LOCAL_IMPORT", target),
+                    message=f"{rel}:{lineno}: forbidden repo-root local import '{target}'",
+                )
+            )
+        elif layer == "shared" and not _is_allowed_boundary_external(root_pkg, shared_allowed):
+            scope = (
+                "shared/funcs/ (only stdlib, boundary_primitives, or shared_compute_libraries)"
+                if is_shared_funcs
+                else "shared/ (only stdlib or [tool.arch_harness] boundary_primitives allowed)"
+            )
+            findings.append(
+                GateFinding(
+                    fingerprint=make_finding_key(rel, "BOUNDARY_IMPORT", target),
+                    message=(
+                        f"{rel}:{lineno}: third-party/framework import '{target}' forbidden in "
+                        f"{scope}"
+                    ),
+                )
             )
         elif (
             is_mod_iface
             and root_pkg != "modules"
             and not _is_allowed_boundary_external(root_pkg, ctx.boundary_primitives)
         ):
-            violations.append(
-                f"{rel}:{lineno}: third-party/framework import '{target}' forbidden in "
-                f"module interface outside _funcs/ (move pure compute into _funcs/ "
-                f"or declare in [tool.arch_harness] boundary_primitives)"
+            findings.append(
+                GateFinding(
+                    fingerprint=make_finding_key(rel, "BOUNDARY_IMPORT", target),
+                    message=(
+                        f"{rel}:{lineno}: third-party/framework import '{target}' forbidden in "
+                        f"module interface outside _funcs/ (move pure compute into _funcs/ "
+                        f"or declare in [tool.arch_harness] boundary_primitives)"
+                    ),
+                )
             )
-    return violations
+    return findings
 
 
-def check_layer_boundaries(repo_root: Path) -> list[str]:
+def check_layer_boundaries_findings(repo_root: Path) -> list[GateFinding]:
     pkg_root = find_package_root(repo_root)
     if pkg_root is None:
-        return ["cannot determine single package under src/"]
+        msg = "cannot determine single package under src/"
+        key = make_finding_key("src", "MISSING_PACKAGE", "src")
+        return [GateFinding(fingerprint=key, message=msg)]
     try:
         config = load_arch_config(repo_root)
     except ArchHarnessConfigError as exc:
-        return [f"pyproject.toml: {exc}"]
+        msg = f"pyproject.toml: {exc}"
+        key = make_finding_key("pyproject.toml", "INVALID_ARCH_CONFIG", "arch_harness")
+        return [GateFinding(fingerprint=key, message=msg)]
     ctx = _BoundaryContext(
         repo_root=repo_root,
         pkg_root=pkg_root,
         root_locals=_collect_root_local_modules(repo_root),
         boundary_primitives=config.boundary_primitives,
+        shared_compute_libraries=config.shared_compute_libraries,
     )
     rules: dict[str, tuple[str, ...]] = {
         "apps": (),
@@ -365,21 +417,28 @@ def check_layer_boundaries(repo_root: Path) -> list[str]:
         "adapters": ("apps", "modules"),
         "shared": ("apps", "modules", "adapters"),
     }
-    violations: list[str] = []
+    findings: list[GateFinding] = []
     for layer, forbidden in rules.items():
         for file_path in iter_layer_py_files(repo_root, layer):
-            violations.extend(_check_file_layer_boundaries(file_path, layer, forbidden, ctx))
-    return violations
+            findings.extend(_check_file_layer_boundaries(file_path, layer, forbidden, ctx))
+    return findings
 
 
-def check_no_private_module_imports(repo_root: Path) -> list[str]:
+def check_layer_boundaries(repo_root: Path) -> list[str]:
+    return [f.message for f in check_layer_boundaries_findings(repo_root)]
+
+
+def check_no_private_module_imports_findings(repo_root: Path) -> list[GateFinding]:
     pkg_root = find_package_root(repo_root)
     if pkg_root is None:
-        return ["cannot determine single package under src/"]
+        msg = "cannot determine single package under src/"
+        key = make_finding_key("src", "MISSING_PACKAGE", "src")
+        return [GateFinding(fingerprint=key, message=msg)]
     src_root = repo_root / "src"
-    violations: list[str] = []
+    findings: list[GateFinding] = []
     for layer in ("apps", "modules", "adapters", "shared"):
         for file_path in iter_layer_py_files(repo_root, layer):
+            rel = file_path.relative_to(repo_root)
             current_mod: str | None = None
             if layer == "modules":
                 rel_parts = file_path.relative_to(pkg_root / "modules").parts
@@ -391,11 +450,17 @@ def check_no_private_module_imports(repo_root: Path) -> list[str]:
                 if tokens[1] == current_mod:
                     continue
                 if any(tok.startswith("_") for tok in tokens[2:]):
-                    violations.append(
-                        f"{file_path.relative_to(repo_root)}:{lineno}: "
-                        f"forbidden private module import '{target}'"
+                    findings.append(
+                        GateFinding(
+                            fingerprint=make_finding_key(rel, "PRIVATE_MODULE_IMPORT", target),
+                            message=f"{rel}:{lineno}: forbidden private module import '{target}'",
+                        )
                     )
-    return violations
+    return findings
+
+
+def check_no_private_module_imports(repo_root: Path) -> list[str]:
+    return [f.message for f in check_no_private_module_imports_findings(repo_root)]
 
 
 def _find_cycles(graph: dict[str, set[str]]) -> list[str]:
@@ -667,7 +732,10 @@ def check_no_silent_except_or_noqa_bypass(repo_root: Path) -> list[str]:
     return violations
 
 
-def _find_consecutive_numbered_splits(files: list[Path], repo_root: Path) -> list[str]:
+def _find_consecutive_numbered_splits_findings(
+    files: list[Path],
+    repo_root: Path,
+) -> list[GateFinding]:
     groups: dict[tuple[Path, str], list[tuple[int, Path]]] = {}
     for file_path in files:
         if file_path.stem == "__init__":
@@ -677,38 +745,61 @@ def _find_consecutive_numbered_splits(files: list[Path], repo_root: Path) -> lis
             prefix, num_str = match.group(1), match.group(2)
             groups.setdefault((file_path.parent, prefix), []).append((int(num_str), file_path))
 
-    violations: list[str] = []
-    for (_, prefix), items in sorted(groups.items()):
+    findings: list[GateFinding] = []
+    for (parent, prefix), items in sorted(groups.items()):
         if len(items) < 2:
             continue
         ordered = sorted(items, key=lambda pair: pair[0])
         nums = [n for n, _ in ordered]
         if any(b - a == 1 for a, b in zip(nums, nums[1:], strict=False)):
             names = [p.relative_to(repo_root).as_posix() for _, p in ordered]
-            violations.append(
-                f"consecutive numbered split files for '{prefix}': {names}"
+            parent_rel = parent.relative_to(repo_root).as_posix()
+            findings.append(
+                GateFinding(
+                    fingerprint=make_finding_key(
+                        parent_rel, "CONSECUTIVE_NUMBERED_SPLIT", prefix
+                    ),
+                    message=f"consecutive numbered split files for '{prefix}': {names}",
+                )
             )
-    return violations
+    return findings
 
 
-def check_source_line_budget_and_split_names(repo_root: Path) -> list[str]:
+def check_source_line_budget_and_split_names_findings(repo_root: Path) -> list[GateFinding]:
     files = iter_all_src_py_files(repo_root)
     if not files:
-        return ["src/ contains zero Python files"]
-    violations: list[str] = []
+        return [
+            GateFinding(
+                fingerprint=make_finding_key("src", "EMPTY_SRC", "src"),
+                message="src/ contains zero Python files",
+            )
+        ]
+    findings: list[GateFinding] = []
     for file_path in files:
         rel = file_path.relative_to(repo_root)
         text = read_utf8_text(file_path)
         if text is not None:
             line_count = len(text.splitlines())
             if line_count > MAX_SRC_FILE_LINES:
-                violations.append(f"{rel}: {line_count} lines (limit: {MAX_SRC_FILE_LINES})")
+                findings.append(
+                    GateFinding(
+                        fingerprint=make_finding_key(rel, "MAX_LINES", rel.as_posix()),
+                        message=f"{rel}: {line_count} lines (limit: {MAX_SRC_FILE_LINES})",
+                    )
+                )
         if file_path.stem != "__init__" and _EXPLICIT_SPLIT_RE.search(file_path.stem):
-            violations.append(
-                f"{rel}: numbered split filename '{file_path.name}' is forbidden"
+            findings.append(
+                GateFinding(
+                    fingerprint=make_finding_key(rel, "NUMBERED_SPLIT", file_path.name),
+                    message=f"{rel}: numbered split filename '{file_path.name}' is forbidden",
+                )
             )
-    violations.extend(_find_consecutive_numbered_splits(files, repo_root))
-    return violations
+    findings.extend(_find_consecutive_numbered_splits_findings(files, repo_root))
+    return findings
+
+
+def check_source_line_budget_and_split_names(repo_root: Path) -> list[str]:
+    return [f.message for f in check_source_line_budget_and_split_names_findings(repo_root)]
 
 
 def _normalized_func_body(node: ast.FunctionDef | ast.AsyncFunctionDef) -> str:
@@ -749,16 +840,16 @@ def _collect_shared_func_names(repo_root: Path, pkg_root: Path) -> dict[str, Pat
     return shared_funcs
 
 
-def check_no_duplicate_helper_functions(repo_root: Path) -> list[str]:
+def check_no_duplicate_helper_functions_findings(repo_root: Path) -> list[GateFinding]:
     pkg_root = find_package_root(repo_root)
     if pkg_root is None:
         return []
     shared_funcs = _collect_shared_func_names(repo_root, pkg_root)
     seen_in_modules: dict[tuple[str, str], tuple[str, Path]] = {}
-    violations: list[str] = []
+    findings: list[GateFinding] = []
     modules_dir = pkg_root / "modules"
     if not modules_dir.exists():
-        return violations
+        return findings
     for py_file in sorted(modules_dir.rglob("*.py")):
         if "_funcs" not in py_file.parts or py_file.name == "__init__.py":
             continue
@@ -766,20 +857,37 @@ def check_no_duplicate_helper_functions(repo_root: Path) -> list[str]:
         rel = py_file.relative_to(repo_root)
         for fn_name, lineno, norm_body in _top_level_public_funcs(py_file):
             if fn_name in shared_funcs:
-                violations.append(
-                    f"{rel}:{lineno}: duplicates shared function '{fn_name}' "
-                    f"(already in {shared_funcs[fn_name]})"
+                findings.append(
+                    GateFinding(
+                        fingerprint=make_finding_key(rel, "DUPLICATE_SHARED_FUNC", fn_name),
+                        message=(
+                            f"{rel}:{lineno}: duplicates shared function '{fn_name}' "
+                            f"(already in {shared_funcs[fn_name]})"
+                        ),
+                    )
                 )
             elif (fn_name, norm_body) in seen_in_modules:
                 prev_mod, prev_rel = seen_in_modules[(fn_name, norm_body)]
                 if prev_mod != mod_name:
-                    violations.append(
-                        f"{rel}:{lineno}: identical helper '{fn_name}' duplicated across "
-                        f"'{prev_mod}' ({prev_rel}) and '{mod_name}' -> promote to shared/funcs/"
+                    findings.append(
+                        GateFinding(
+                            fingerprint=make_finding_key(rel, "DUPLICATE_MODULE_HELPER", fn_name),
+                            message=(
+                                f"{rel}:{lineno}: identical helper '{fn_name}' duplicated across "
+                                f"'{prev_mod}' ({prev_rel}) and '{mod_name}' -> promote pure "
+                                f"helpers to shared/funcs/ (add [tool.arch_harness] "
+                                f"shared_compute_libraries if third-party) or keep shared model "
+                                f"definitions in one module"
+                            ),
+                        )
                     )
             else:
                 seen_in_modules[(fn_name, norm_body)] = (mod_name, rel)
-    return violations
+    return findings
+
+
+def check_no_duplicate_helper_functions(repo_root: Path) -> list[str]:
+    return [f.message for f in check_no_duplicate_helper_functions_findings(repo_root)]
 
 
 def check_no_shadow_tool_configs(repo_root: Path) -> list[str]:

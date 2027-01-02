@@ -1,14 +1,15 @@
 # HANDOFF
 
-- **Last Updated:** 2026-12-27
-- **Current Status:** General-purpose harness template (`v0.3.0`) completed — 3-tier architecture, contract AST gates, H2 runtime config/logging, H4 Baseline Ratchet, and Cold-Start review hardening (Issues #17–#19).
+- **Last Updated:** 2027-01-02
+- **Current Status:** `v0.3.0` + governance & gate hardening (PR #30, PR #33, and this PR for Issues #34/#35) ready for `v0.3.1` tag before first real pilot and H3.
 
 ## 1. Next Objective (Scope Lock)
-- **Goal:** Launch a real-world Cold-Start pilot on an independent Cloud MLOps app, then extend the template into H3 (AI inference pipeline contracts & verification).
+- **Goal:** Tag `v0.3.1` after #34/#35 merge, run the first real-project pilot, evaluate `import-linter` against the settled role-based baseline, and design H3 (AI inference pipeline contracts, `mypy`-verified DLPack `Protocol` example, and `ADR-0005`).
 - **Allowed Paths:** To be agreed with the human before starting the next milestone.
 - **Forbidden Paths:** Unapproved changes to protected paths (canonical list in `tests/architecture/check_merge_policy.py`) and agent direct merges thereof.
 
 ## 2. Deferred Drift / Notes (`DEFER`)
 | Location | Symptom / Item | Git Issue |
 | :--- | :--- | :--- |
-| — | None | — |
+| Template maintenance | Copier updates (2.2), `import-linter` evaluation (2.3), and further evidence-based `AGENTS.md` trimming (2.4) deferred until after first real pilot | #32 |
+| `tests/architecture/` | Consolidated preflight for encoding/syntax/contract JSON (non-blocking PR #30 recommendation #2) | — |

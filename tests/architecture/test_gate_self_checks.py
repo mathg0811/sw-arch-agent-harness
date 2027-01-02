@@ -10,11 +10,16 @@ from tests.architecture._baseline import (
     BASELINE_REL_PATH,
     NON_BASELINABLE_GATES,
     BaselineSchemaError,
+    build_snapshot_baseline,
+    evaluate_gate_findings,
     load_baseline,
+    prune_baseline,
 )
 from tests.architecture._checks import (
     MAX_SRC_FILE_LINES,
+    GateFinding,
     check_layer_boundaries,
+    check_layer_boundaries_findings,
     check_no_direct_env_or_io_in_pure_layers,
     check_no_duplicate_helper_functions,
     check_no_module_cycles,
@@ -24,6 +29,7 @@ from tests.architecture._checks import (
     check_no_utf8_bom,
     check_source_line_budget_and_split_names,
     check_src_layout_allowlist,
+    make_finding_key,
 )
 from tests.architecture._config import ArchHarnessConfigError, load_arch_config
 from tests.architecture._contract_checks import (
@@ -692,24 +698,28 @@ def test_h4_baseline_anti_abuse_rejects_non_baselinable_gates_and_bad_schema(
 
     # 3. Hand-crafting non-baselinable gates or invalid schemas in baseline.json fails Fast
     bad_payloads: list[dict[str, object]] = [
-        {"schema_version": 2, "gates": {}, "max_lines": {}},
-        {"schema_version": 1, "gates": {}, "max_lines": {}, "extra": True},
-        {"schema_version": 1, "gates": {"UNKNOWN_GATE": {"x": 1}}, "max_lines": {}},
-        {"schema_version": 1, "gates": {}, "max_lines": {"src/demo_pkg/a.py": MAX_SRC_FILE_LINES}},
+        {"schema_version": 1, "gates": {}, "max_lines": {}},
+        {"schema_version": 2, "gates": {}, "max_lines": {}, "extra": True},
+        {"schema_version": 2, "gates": {"UNKNOWN_GATE": {"x": 1}}, "max_lines": {}},
+        {"schema_version": 2, "gates": {}, "max_lines": {"src/demo_pkg/a.py": MAX_SRC_FILE_LINES}},
         {
-            "schema_version": 1,
+            "schema_version": 2,
             "gates": {},
             "max_lines": {r"src\demo_pkg\a.py": MAX_SRC_FILE_LINES + 50},
         },
         {
-            "schema_version": 1,
-            "gates": {"NO_DIRECT_ENV_OR_IO": {"src/demo_pkg/a.py: err": True}},
+            "schema_version": 2,
+            "gates": {"NO_DIRECT_ENV_OR_IO": {"src/demo_pkg/a.py | RULE | x": True}},
             "max_lines": {},
         },
     ]
     for gate_id in sorted(NON_BASELINABLE_GATES):
         bad_payloads.append(
-            {"schema_version": 1, "gates": {gate_id: {"some/path.py: err": 1}}, "max_lines": {}}
+            {
+                "schema_version": 2,
+                "gates": {gate_id: {"some/path.py | RULE | x": 1}},
+                "max_lines": {},
+            }
         )
 
     for payload in bad_payloads:
@@ -1017,3 +1027,100 @@ def test_pr30_merge_policy_protects_shared_types_and_errors_for_any_package() ->
 
     verdict_func, _ = classify_changed_paths(["src/app_harness/shared/funcs/numeric.py"])
     assert verdict_func == "AUTO_MERGE_ELIGIBLE"
+
+
+# --- Issues #34 & #35: shared_compute_libraries scoping & wording-independent baseline v2 ---
+
+
+def test_issue34_shared_compute_libraries_only_applies_to_shared_funcs(tmp_path: Path) -> None:
+    pkg_root = _init_minimal_valid_repo(tmp_path)
+    _write(
+        pkg_root / "shared" / "funcs" / "math_ops.py",
+        "from __future__ import annotations\nimport numpy as np\n\ndef mean(x):\n    return np\n",
+    )
+    _write(pkg_root / "shared" / "types.py", "import numpy as np\n_ = np\n")
+    _write(
+        pkg_root / "modules" / "legacy" / "api.py",
+        "import numpy as np\ndef run() -> int:\n    return 1\n",
+    )
+    _write(pkg_root / "modules" / "legacy" / "_ports.py", "import numpy as np\n_ = np\n")
+
+    # Default blocks numpy everywhere including shared/funcs/
+    default_issues = [m.replace("\\", "/") for m in check_layer_boundaries(tmp_path)]
+    assert any("shared/funcs/math_ops.py" in msg for msg in default_issues)
+    assert any("shared/types.py" in msg for msg in default_issues)
+    assert any("api.py" in msg for msg in default_issues)
+    assert any("_ports.py" in msg for msg in default_issues)
+
+    # Opt-in shared_compute_libraries allows ONLY shared/funcs/ (never widens public boundaries)
+    _write(
+        tmp_path / "pyproject.toml",
+        '[tool.arch_harness]\nshared_compute_libraries = ["numpy"]\n',
+    )
+    scoped_issues = [m.replace("\\", "/") for m in check_layer_boundaries(tmp_path)]
+    assert not any("shared/funcs/math_ops.py" in msg for msg in scoped_issues)
+    assert any("shared/types.py" in msg for msg in scoped_issues)
+    assert any("api.py" in msg for msg in scoped_issues)
+    assert any("_ports.py" in msg for msg in scoped_issues)
+
+    # Duplicate-helper message points to a gate-compliant route
+    _write(
+        pkg_root / "modules" / "m1" / "_funcs" / "ops.py",
+        "def helper(v):\n    return [x + 1 for x in v]\n",
+    )
+    _write(
+        pkg_root / "modules" / "m2" / "_funcs" / "ops.py",
+        "def helper(v):\n    return [x + 1 for x in v]\n",
+    )
+    dup_issues = check_no_duplicate_helper_functions(tmp_path)
+    assert any("shared_compute_libraries" in msg and "one module" in msg for msg in dup_issues)
+
+    # Invalid shared_compute_libraries config fails fast
+    _write(
+        tmp_path / "pyproject.toml",
+        '[tool.arch_harness]\nshared_compute_libraries = ["bad-lib"]\n',
+    )
+    assert arch_main([str(tmp_path)]) == 1
+
+
+def test_issue35_baseline_v2_ignores_message_wording_changes(tmp_path: Path) -> None:
+    pkg_root = _init_minimal_valid_repo(tmp_path)
+    _write(pkg_root / "shared" / "types.py", "import yaml\n_ = yaml\n")
+    _write(
+        pkg_root / "modules" / "legacy" / "api.py",
+        "import pandas\ndef run() -> int:\n    return 1\n",
+    )
+
+    assert baseline_main(["--generate", str(tmp_path)]) == 0
+    raw = json.loads((tmp_path / BASELINE_REL_PATH).read_text(encoding="utf-8"))
+    assert raw["schema_version"] == 2
+    lb_keys = set(raw["gates"]["LAYER_BOUNDARIES"])
+    assert lb_keys == {
+        "src/demo_pkg/shared/types.py | BOUNDARY_IMPORT | yaml",
+        "src/demo_pkg/modules/legacy/api.py | BOUNDARY_IMPORT | pandas",
+    }
+
+    baseline = load_baseline(tmp_path, valid_gate_ids=frozenset(s.gate_id for s in GATE_REGISTRY))
+    current = check_layer_boundaries_findings(tmp_path)
+    reworded = [
+        GateFinding(fingerprint=f.fingerprint, message=f"TOTALLY DIFFERENT WORDING #{i}")
+        for i, f in enumerate(current)
+    ]
+    assert evaluate_gate_findings("LAYER_BOUNDARIES", reworded, baseline).unbaselined == []
+
+    # Different file, rule, or target is still reported as unbaselined
+    new_target = GateFinding(
+        fingerprint=make_finding_key("src/demo_pkg/shared/types.py", "BOUNDARY_IMPORT", "scipy"),
+        message="new target",
+    )
+    eval_new = evaluate_gate_findings("LAYER_BOUNDARIES", [*reworded, new_target], baseline)
+    assert eval_new.unbaselined == ["new target"]
+
+    # Duplicate occurrence exceeding baseline count is still reported
+    doubled = [*reworded, reworded[0]]
+    assert len(evaluate_gate_findings("LAYER_BOUNDARIES", doubled, baseline).unbaselined) == 1
+
+    # Prune only decreases debt
+    pruned = prune_baseline(baseline, {"LAYER_BOUNDARIES": [reworded[0]]})
+    assert len(pruned.gates["LAYER_BOUNDARIES"]) == 1
+    assert build_snapshot_baseline({"LAYER_BOUNDARIES": reworded}).gates == baseline.gates
