@@ -1,6 +1,6 @@
 [project]
 name = "sw-arch-agent-harness"
-version = "0.3.0"
+version = "0.3.1"
 requires-python = ">=3.12"
 dependencies = []
 
