@@ -173,8 +173,9 @@ def load_baseline(
     if isinstance(version, bool) or version != SUPPORTED_BASELINE_SCHEMA_VERSION:
         raise BaselineSchemaError(
             f"unsupported baseline schema_version={version!r} "
-            f"(expected {SUPPORTED_BASELINE_SCHEMA_VERSION}; regenerate or convert "
-            f"legacy v1 baselines to stable '<path> | <RULE_ID> | <target>' keys)"
+            f"(expected {SUPPORTED_BASELINE_SCHEMA_VERSION}; with human approval, delete the "
+            f"legacy baseline.json, run `python -m tests.architecture.baseline --generate`, and "
+            f"confirm total violation counts did not increase)"
         )
 
     gates = _validate_gates_section(raw_data.get("gates", {}), valid_gate_ids)
@@ -192,11 +193,12 @@ def _evaluate_bloat_line_budgets(
     seen_paths: set[str] = set()
 
     for finding in findings:
-        parsed = parse_line_budget_violation(finding.message)
-        if parsed is None:
+        if finding.line_path is None or finding.line_count is None:
             other_findings.append(finding)
             continue
-        rel_path, actual_lines, limit = parsed
+        rel_path = finding.line_path
+        actual_lines = finding.line_count
+        limit = finding.line_limit if finding.line_limit is not None else MAX_SRC_FILE_LINES
         seen_paths.add(rel_path)
         allowed_max = baseline_max_lines.get(rel_path)
         if allowed_max is None:
@@ -268,12 +270,15 @@ def build_snapshot_baseline(
             continue
         counts: Counter[str] = Counter()
         for finding in findings:
-            if gate_id == "BLOAT_AND_SPLIT_NAME_BRAKE":
-                parsed = parse_line_budget_violation(finding.message)
-                if parsed is not None:
-                    rel_path, actual_lines, _ = parsed
-                    max_lines[rel_path] = max(max_lines.get(rel_path, 0), actual_lines)
-                    continue
+            if (
+                gate_id == "BLOAT_AND_SPLIT_NAME_BRAKE"
+                and finding.line_path is not None
+                and finding.line_count is not None
+            ):
+                max_lines[finding.line_path] = max(
+                    max_lines.get(finding.line_path, 0), finding.line_count
+                )
+                continue
             counts[finding.fingerprint] += 1
         if counts:
             gates[gate_id] = dict(sorted(counts.items()))

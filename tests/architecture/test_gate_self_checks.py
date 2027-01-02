@@ -1084,43 +1084,94 @@ def test_issue34_shared_compute_libraries_only_applies_to_shared_funcs(tmp_path:
 
 
 def test_issue35_baseline_v2_ignores_message_wording_changes(tmp_path: Path) -> None:
+    # 1. Every baselinable gate MUST provide a structured collect() function
+    for spec in GATE_REGISTRY:
+        if spec.gate_id not in NON_BASELINABLE_GATES:
+            assert spec.collect is not None, f"baselinable gate '{spec.gate_id}' lacks collect()"
+
+    # 2. Realistic legacy example spanning multiple gates (imports, I/O, env, print, except,
+    #    missing contract, and >500-line file)
     pkg_root = _init_minimal_valid_repo(tmp_path)
     _write(pkg_root / "shared" / "types.py", "import yaml\n_ = yaml\n")
     _write(
         pkg_root / "modules" / "legacy" / "api.py",
-        "import pandas\ndef run() -> int:\n    return 1\n",
+        (
+            "import os\n"
+            "import pandas\n"
+            "import sqlite3\n"
+            "def run() -> int:\n"
+            "    print(os.getenv('X'))\n"
+            "    try:\n"
+            "        _ = (pandas, sqlite3)\n"
+            "    except Exception:\n"
+            "        return 0\n"
+            "    return 1\n"
+        ),
     )
+    _write(pkg_root / "modules" / "uncontracted" / "__init__.py", "__all__ = []\n")
+    _write(pkg_root / "modules" / "uncontracted" / "api.py", "X = 1\n")
+    big_lines = ["from __future__ import annotations"] + [
+        f"X_{i} = {i}" for i in range(MAX_SRC_FILE_LINES + 15)
+    ]
+    _write(pkg_root / "modules" / "legacy" / "_funcs" / "big.py", "\n".join(big_lines) + "\n")
 
     assert baseline_main(["--generate", str(tmp_path)]) == 0
     raw = json.loads((tmp_path / BASELINE_REL_PATH).read_text(encoding="utf-8"))
     assert raw["schema_version"] == 2
-    lb_keys = set(raw["gates"]["LAYER_BOUNDARIES"])
-    assert lb_keys == {
-        "src/demo_pkg/shared/types.py | BOUNDARY_IMPORT | yaml",
-        "src/demo_pkg/modules/legacy/api.py | BOUNDARY_IMPORT | pandas",
-    }
+
+    # Every stored fingerprint uses the canonical '<path> | <RULE_ID> | <target>' format
+    for gate_id, entries in raw["gates"].items():
+        for fp in entries:
+            parts = fp.split(" | ")
+            assert len(parts) == 3, f"{gate_id} fingerprint lacks structured key: {fp!r}"
 
     baseline = load_baseline(tmp_path, valid_gate_ids=frozenset(s.gate_id for s in GATE_REGISTRY))
-    current = check_layer_boundaries_findings(tmp_path)
-    reworded = [
-        GateFinding(fingerprint=f.fingerprint, message=f"TOTALLY DIFFERENT WORDING #{i}")
-        for i, f in enumerate(current)
+    assert "src/demo_pkg/shared/types.py | BOUNDARY_IMPORT | yaml" in raw["gates"][
+        "LAYER_BOUNDARIES"
     ]
-    assert evaluate_gate_findings("LAYER_BOUNDARIES", reworded, baseline).unbaselined == []
+    assert "src/demo_pkg/modules/legacy/api.py | FORBIDDEN_IO_IMPORT | sqlite3" in raw["gates"][
+        "NO_DIRECT_ENV_OR_IO"
+    ]
+    assert "src/demo_pkg/modules/legacy/api.py | SILENT_BROAD_EXCEPT | Exception" in raw["gates"][
+        "NO_SILENT_EXCEPT_OR_NOQA"
+    ]
+    assert "src/demo_pkg/modules/uncontracted | MISSING_CONTRACT | uncontracted" in raw["gates"][
+        "CONTRACT_SPEC_ALIGNMENT"
+    ]
+    assert "src/demo_pkg/modules/legacy/_funcs/big.py" in raw["max_lines"]
+
+    # Completely reword every finding message across ALL baselinable gates -> 0 unbaselined
+    for spec in GATE_REGISTRY:
+        if spec.gate_id in NON_BASELINABLE_GATES:
+            continue
+        reworded = [
+            GateFinding(
+                fingerprint=f.fingerprint,
+                message=f"COMPLETELY DIFFERENT WORDING #{i}",
+                line_path=f.line_path,
+                line_count=f.line_count,
+                line_limit=f.line_limit,
+            )
+            for i, f in enumerate(spec.run_findings(tmp_path))
+        ]
+        assert evaluate_gate_findings(spec.gate_id, reworded, baseline).unbaselined == []
 
     # Different file, rule, or target is still reported as unbaselined
+    current_lb = check_layer_boundaries_findings(tmp_path)
     new_target = GateFinding(
         fingerprint=make_finding_key("src/demo_pkg/shared/types.py", "BOUNDARY_IMPORT", "scipy"),
         message="new target",
     )
-    eval_new = evaluate_gate_findings("LAYER_BOUNDARIES", [*reworded, new_target], baseline)
+    eval_new = evaluate_gate_findings("LAYER_BOUNDARIES", [*current_lb, new_target], baseline)
     assert eval_new.unbaselined == ["new target"]
 
     # Duplicate occurrence exceeding baseline count is still reported
-    doubled = [*reworded, reworded[0]]
+    doubled = [*current_lb, current_lb[0]]
     assert len(evaluate_gate_findings("LAYER_BOUNDARIES", doubled, baseline).unbaselined) == 1
 
     # Prune only decreases debt
-    pruned = prune_baseline(baseline, {"LAYER_BOUNDARIES": [reworded[0]]})
+    pruned = prune_baseline(baseline, {"LAYER_BOUNDARIES": [current_lb[0]]})
     assert len(pruned.gates["LAYER_BOUNDARIES"]) == 1
-    assert build_snapshot_baseline({"LAYER_BOUNDARIES": reworded}).gates == baseline.gates
+    assert build_snapshot_baseline({"LAYER_BOUNDARIES": current_lb}).gates == {
+        "LAYER_BOUNDARIES": baseline.gates["LAYER_BOUNDARIES"]
+    }

@@ -15,6 +15,9 @@ class GateFinding:
 
     fingerprint: str
     message: str
+    line_path: str | None = None
+    line_count: int | None = None
+    line_limit: int | None = None
 
 
 def make_finding_key(rel_path: str | Path, rule_id: str, target: str) -> str:
@@ -485,7 +488,7 @@ def _find_cycles(graph: dict[str, set[str]]) -> list[str]:
     return cycles
 
 
-def check_no_module_cycles(repo_root: Path) -> list[str]:
+def check_no_module_cycles_findings(repo_root: Path) -> list[GateFinding]:
     pkg_root = find_package_root(repo_root)
     if pkg_root is None:
         return []
@@ -509,7 +512,17 @@ def check_no_module_cycles(repo_root: Path) -> list[str]:
                 peer = tokens[1]
                 if peer in graph and peer != current:
                     graph[current].add(peer)
-    return _find_cycles(graph)
+    return [
+        GateFinding(
+            fingerprint=make_finding_key("modules", "MODULE_CYCLE", cycle),
+            message=cycle,
+        )
+        for cycle in _find_cycles(graph)
+    ]
+
+
+def check_no_module_cycles(repo_root: Path) -> list[str]:
+    return [f.message for f in check_no_module_cycles_findings(repo_root)]
 
 
 def _collect_import_aliases(tree: ast.Module) -> tuple[set[str], set[str], set[str]]:
@@ -553,26 +566,39 @@ def _inspect_env_and_io_node(
     node: ast.AST,
     rel: Path,
     aliases: tuple[set[str], set[str], set[str], set[str]],
-) -> str | None:
+) -> GateFinding | None:
     os_aliases, io_aliases, path_ctors, path_vars = aliases
     if isinstance(node, ast.Attribute) and node.attr in FORBIDDEN_OS_ATTRS:
         if isinstance(node.value, ast.Name) and node.value.id in os_aliases:
-            return f"{rel}:{node.lineno}: direct os.{node.attr} access"
+            target = f"os.{node.attr}"
+            return GateFinding(
+                fingerprint=make_finding_key(rel, "DIRECT_OS_ACCESS", target),
+                message=f"{rel}:{node.lineno}: direct {target} access",
+            )
     if not isinstance(node, ast.Call):
         return None
     if isinstance(node.func, ast.Name) and node.func.id in {"open", "__import__", "print"}:
-        return f"{rel}:{node.lineno}: direct {node.func.id}() call forbidden"
+        return GateFinding(
+            fingerprint=make_finding_key(rel, "DIRECT_CALL", node.func.id),
+            message=f"{rel}:{node.lineno}: direct {node.func.id}() call forbidden",
+        )
     if not isinstance(node.func, ast.Attribute):
         return None
     if node.func.attr in FORBIDDEN_PATH_IO_METHODS:
-        return f"{rel}:{node.lineno}: direct .{node.func.attr}() file I/O forbidden"
+        return GateFinding(
+            fingerprint=make_finding_key(rel, "DIRECT_PATH_IO", node.func.attr),
+            message=f"{rel}:{node.lineno}: direct .{node.func.attr}() file I/O forbidden",
+        )
     if node.func.attr == "open":
         recv = node.func.value
         is_io = isinstance(recv, ast.Name) and recv.id in io_aliases
         is_path_var = isinstance(recv, ast.Name) and recv.id in path_vars
         is_path_call = isinstance(recv, ast.Call) and _is_path_constructor_call(recv, path_ctors)
         if is_io or is_path_var or is_path_call:
-            return f"{rel}:{node.lineno}: direct file .open() I/O forbidden"
+            return GateFinding(
+                fingerprint=make_finding_key(rel, "DIRECT_FILE_OPEN", "open"),
+                message=f"{rel}:{node.lineno}: direct file .open() I/O forbidden",
+            )
     return None
 
 
@@ -580,13 +606,18 @@ def _check_adapter_no_env_reads(
     repo_root: Path,
     src_root: Path,
     pkg_name: str,
-) -> list[str]:
-    violations: list[str] = []
+) -> list[GateFinding]:
+    findings: list[GateFinding] = []
     for file_path in iter_layer_py_files(repo_root, "adapters"):
         rel = file_path.relative_to(repo_root)
         for target, lineno in resolve_imports(file_path, src_root, pkg_name):
             if target in {f"os.{attr}" for attr in FORBIDDEN_OS_ENV_ATTRS}:
-                violations.append(f"{rel}:{lineno}: direct env import '{target}' forbidden")
+                findings.append(
+                    GateFinding(
+                        fingerprint=make_finding_key(rel, "DIRECT_ENV_IMPORT", target),
+                        message=f"{rel}:{lineno}: direct env import '{target}' forbidden",
+                    )
+                )
         text = read_utf8_text(file_path)
         if text is None:
             continue
@@ -595,27 +626,36 @@ def _check_adapter_no_env_reads(
         for node in ast.walk(tree):
             if isinstance(node, ast.Attribute) and node.attr in FORBIDDEN_OS_ENV_ATTRS:
                 if isinstance(node.value, ast.Name) and node.value.id in os_aliases:
-                    violations.append(
-                        f"{rel}:{node.lineno}: direct os.{node.attr} access forbidden in adapters"
+                    target = f"os.{node.attr}"
+                    findings.append(
+                        GateFinding(
+                            fingerprint=make_finding_key(rel, "DIRECT_ENV_ACCESS", target),
+                            message=(
+                                f"{rel}:{node.lineno}: direct {target} access forbidden in adapters"
+                            ),
+                        )
                     )
-    return violations
+    return findings
 
 
 def _check_app_flow_no_external_io(
     repo_root: Path,
     src_root: Path,
     pkg_name: str,
-) -> list[str]:
-    violations: list[str] = []
+) -> list[GateFinding]:
+    findings: list[GateFinding] = []
     for file_path in iter_layer_py_files(repo_root, "apps"):
         if file_path.name != "flow.py":
             continue
         rel = file_path.relative_to(repo_root)
         for target, lineno in resolve_imports(file_path, src_root, pkg_name):
-            if _is_forbidden_io_import(target):
-                violations.append(f"{rel}:{lineno}: forbidden I/O import '{target}' in flow.py")
-            if target in {"os.system", "os.popen", "io.open"}:
-                violations.append(f"{rel}:{lineno}: forbidden I/O import '{target}' in flow.py")
+            if _is_forbidden_io_import(target) or target in {"os.system", "os.popen", "io.open"}:
+                findings.append(
+                    GateFinding(
+                        fingerprint=make_finding_key(rel, "FORBIDDEN_IO_IMPORT", target),
+                        message=f"{rel}:{lineno}: forbidden I/O import '{target}' in flow.py",
+                    )
+                )
         text = read_utf8_text(file_path)
         if text is None:
             continue
@@ -623,9 +663,9 @@ def _check_app_flow_no_external_io(
         aliases = _collect_module_aliases(tree)
         for node in ast.walk(tree):
             issue = _inspect_env_and_io_node(node, rel, aliases)
-            if issue and not any(tok in issue for tok in ("print()", "os.environ", "os.getenv")):
-                violations.append(issue)
-    return violations
+            if issue and not issue.fingerprint.endswith(("print", "os.environ", "os.getenv")):
+                findings.append(issue)
+    return findings
 
 
 def _check_pure_layer_file_env_io(
@@ -633,42 +673,61 @@ def _check_pure_layer_file_env_io(
     repo_root: Path,
     src_root: Path,
     pkg_name: str,
-) -> list[str]:
-    violations: list[str] = []
+) -> list[GateFinding]:
+    findings: list[GateFinding] = []
     rel = file_path.relative_to(repo_root)
     for target, lineno in resolve_imports(file_path, src_root, pkg_name):
         if _is_forbidden_io_import(target):
-            violations.append(f"{rel}:{lineno}: forbidden I/O/dynamic import '{target}'")
+            findings.append(
+                GateFinding(
+                    fingerprint=make_finding_key(rel, "FORBIDDEN_IO_IMPORT", target),
+                    message=f"{rel}:{lineno}: forbidden I/O/dynamic import '{target}'",
+                )
+            )
         if target in {f"os.{attr}" for attr in FORBIDDEN_OS_ATTRS}:
-            violations.append(f"{rel}:{lineno}: forbidden os import '{target}'")
+            findings.append(
+                GateFinding(
+                    fingerprint=make_finding_key(rel, "DIRECT_OS_IMPORT", target),
+                    message=f"{rel}:{lineno}: forbidden os import '{target}'",
+                )
+            )
         if target == "io.open":
-            violations.append(f"{rel}:{lineno}: forbidden io.open import")
+            findings.append(
+                GateFinding(
+                    fingerprint=make_finding_key(rel, "FORBIDDEN_IO_IMPORT", target),
+                    message=f"{rel}:{lineno}: forbidden io.open import",
+                )
+            )
     text = read_utf8_text(file_path)
     if text is None:
-        return violations
+        return findings
     tree = ast.parse(text, filename=str(file_path))
     aliases = _collect_module_aliases(tree)
     for node in ast.walk(tree):
         issue = _inspect_env_and_io_node(node, rel, aliases)
         if issue:
-            violations.append(issue)
-    return violations
+            findings.append(issue)
+    return findings
 
 
-def check_no_direct_env_or_io_in_pure_layers(repo_root: Path) -> list[str]:
+def check_no_direct_env_or_io_in_pure_layers_findings(repo_root: Path) -> list[GateFinding]:
     pkg_root = find_package_root(repo_root)
     if pkg_root is None:
         return []
     src_root = repo_root / "src"
-    violations: list[str] = []
+    findings: list[GateFinding] = []
     for layer in ("modules", "shared"):
         for file_path in iter_layer_py_files(repo_root, layer):
-            violations.extend(
+            findings.extend(
                 _check_pure_layer_file_env_io(file_path, repo_root, src_root, pkg_root.name)
             )
-    violations.extend(_check_adapter_no_env_reads(repo_root, src_root, pkg_root.name))
-    violations.extend(_check_app_flow_no_external_io(repo_root, src_root, pkg_root.name))
-    return violations
+    findings.extend(_check_adapter_no_env_reads(repo_root, src_root, pkg_root.name))
+    findings.extend(_check_app_flow_no_external_io(repo_root, src_root, pkg_root.name))
+    return findings
+
+
+def check_no_direct_env_or_io_in_pure_layers(repo_root: Path) -> list[str]:
+    return [f.message for f in check_no_direct_env_or_io_in_pure_layers_findings(repo_root)]
 
 
 def _is_broad_exception_type(exc_type: ast.expr | None) -> bool:
@@ -685,11 +744,11 @@ def _handler_raises(handler: ast.ExceptHandler) -> bool:
     return any(isinstance(node, ast.Raise) for node in ast.walk(handler))
 
 
-def _check_noqa_lines(file_path: Path, rel: Path) -> list[str]:
+def _check_noqa_lines(file_path: Path, rel: Path) -> list[GateFinding]:
     text = read_utf8_text(file_path)
     if text is None:
         return []
-    violations: list[str] = []
+    findings: list[GateFinding] = []
     for lineno, line in enumerate(text.splitlines(), start=1):
         match = _NOQA_RE.search(line)
         if not match:
@@ -697,20 +756,31 @@ def _check_noqa_lines(file_path: Path, rel: Path) -> list[str]:
         is_file_level = "ruff:" in match.group(0).lower()
         raw_codes = match.group(1)
         if is_file_level or raw_codes is None:
-            violations.append(f"{rel}:{lineno}: file-level or blanket noqa is forbidden")
+            target = "ruff_noqa" if is_file_level else "blanket"
+            findings.append(
+                GateFinding(
+                    fingerprint=make_finding_key(rel, "NOQA_BLANKET", target),
+                    message=f"{rel}:{lineno}: file-level or blanket noqa is forbidden",
+                )
+            )
             continue
         codes = {c.strip().upper() for c in raw_codes.split(",") if c.strip()}
         blocked = sorted(codes & FORBIDDEN_NOQA_CODES)
         if blocked:
-            violations.append(f"{rel}:{lineno}: forbidden '# noqa' for {blocked}")
-    return violations
+            findings.append(
+                GateFinding(
+                    fingerprint=make_finding_key(rel, "NOQA_FORBIDDEN", ",".join(blocked)),
+                    message=f"{rel}:{lineno}: forbidden '# noqa' for {blocked}",
+                )
+            )
+    return findings
 
 
-def check_no_silent_except_or_noqa_bypass(repo_root: Path) -> list[str]:
-    violations: list[str] = []
+def check_no_silent_except_or_noqa_bypass_findings(repo_root: Path) -> list[GateFinding]:
+    findings: list[GateFinding] = []
     for file_path in iter_all_src_py_files(repo_root):
         rel = file_path.relative_to(repo_root)
-        violations.extend(_check_noqa_lines(file_path, rel))
+        findings.extend(_check_noqa_lines(file_path, rel))
         text = read_utf8_text(file_path)
         if text is None:
             continue
@@ -718,8 +788,15 @@ def check_no_silent_except_or_noqa_bypass(repo_root: Path) -> list[str]:
         for node in ast.walk(tree):
             if isinstance(node, ast.ExceptHandler):
                 if _is_broad_exception_type(node.type) and not _handler_raises(node):
-                    violations.append(
-                        f"{rel}:{node.lineno}: broad except without re-raise (silent fallback)"
+                    exc_target = ast.unparse(node.type) if node.type is not None else "bare"
+                    findings.append(
+                        GateFinding(
+                            fingerprint=make_finding_key(rel, "SILENT_BROAD_EXCEPT", exc_target),
+                            message=(
+                                f"{rel}:{node.lineno}: broad except without re-raise "
+                                f"(silent fallback)"
+                            ),
+                        )
                     )
             elif isinstance(node, ast.Call):
                 is_suppress = (
@@ -728,8 +805,17 @@ def check_no_silent_except_or_noqa_bypass(repo_root: Path) -> list[str]:
                     isinstance(node.func, ast.Attribute) and node.func.attr == "suppress"
                 )
                 if is_suppress:
-                    violations.append(f"{rel}:{node.lineno}: contextlib.suppress is forbidden")
-    return violations
+                    findings.append(
+                        GateFinding(
+                            fingerprint=make_finding_key(rel, "CONTEXTLIB_SUPPRESS", "suppress"),
+                            message=f"{rel}:{node.lineno}: contextlib.suppress is forbidden",
+                        )
+                    )
+    return findings
+
+
+def check_no_silent_except_or_noqa_bypass(repo_root: Path) -> list[str]:
+    return [f.message for f in check_no_silent_except_or_noqa_bypass_findings(repo_root)]
 
 
 def _find_consecutive_numbered_splits_findings(
@@ -781,10 +867,14 @@ def check_source_line_budget_and_split_names_findings(repo_root: Path) -> list[G
         if text is not None:
             line_count = len(text.splitlines())
             if line_count > MAX_SRC_FILE_LINES:
+                rel_posix = rel.as_posix()
                 findings.append(
                     GateFinding(
-                        fingerprint=make_finding_key(rel, "MAX_LINES", rel.as_posix()),
+                        fingerprint=make_finding_key(rel_posix, "MAX_LINES", rel_posix),
                         message=f"{rel}: {line_count} lines (limit: {MAX_SRC_FILE_LINES})",
+                        line_path=rel_posix,
+                        line_count=line_count,
+                        line_limit=MAX_SRC_FILE_LINES,
                     )
                 )
         if file_path.stem != "__init__" and _EXPLICIT_SPLIT_RE.search(file_path.stem):
