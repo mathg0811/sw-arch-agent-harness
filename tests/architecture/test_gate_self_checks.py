@@ -1215,3 +1215,51 @@ def test_pr36_partial_cleanup_of_noqa_codes_and_unknown_errors_tightens_baseline
     assert list(raw_after["gates"]["CONTRACT_SPEC_ALIGNMENT"]) == [
         "contracts/legacy.md | UNKNOWN_ERROR | BadErrB"
     ]
+
+
+def test_pr36_cycle_baseline_key_independent_of_traversal_order(tmp_path: Path) -> None:
+    pkg_root = _init_minimal_valid_repo(tmp_path)
+    _write(pkg_root / "modules" / "lega" / "__init__.py", "__all__ = []\n")
+    _write(pkg_root / "modules" / "lega" / "api.py", f"from {PKG}.modules import legb\n")
+    _write(pkg_root / "modules" / "legb" / "__init__.py", "__all__ = []\n")
+    _write(pkg_root / "modules" / "legb" / "api.py", f"from {PKG}.modules import lega\n")
+    for mod in ("lega", "legb"):
+        spec: dict[str, object] = {
+            "module": mod,
+            "version": "1.0.0",
+            "exports": [],
+            "functions": {
+                "noop": {"params": [], "param_types": {}, "defaults": {}, "returns": "None"}
+            },
+            "errors": [],
+        }
+        _write(tmp_path / "contracts" / f"{mod}.md", f"# {mod}\n```json\n{json.dumps(spec)}\n```\n")
+
+    assert baseline_main(["--generate", str(tmp_path)]) == 0
+    raw = json.loads((tmp_path / BASELINE_REL_PATH).read_text(encoding="utf-8"))
+    assert list(raw["gates"]["NO_MODULE_CIRCULAR_DEPENDENCY"]) == [
+        "modules | MODULE_CYCLE | lega -> legb -> lega"
+    ]
+
+    # Adding an earlier-sorted module 'aaa' importing 'legb' must NOT rename the cycle key
+    _write(pkg_root / "modules" / "aaa" / "__init__.py", "__all__ = []\n")
+    _write(pkg_root / "modules" / "aaa" / "api.py", f"from {PKG}.modules import legb\n")
+    spec_aaa: dict[str, object] = {
+        "module": "aaa",
+        "version": "1.0.0",
+        "exports": [],
+        "functions": {
+            "noop": {"params": [], "param_types": {}, "defaults": {}, "returns": "None"}
+        },
+        "errors": [],
+    }
+    _write(tmp_path / "contracts" / "aaa.md", f"# aaa\n```json\n{json.dumps(spec_aaa)}\n```\n")
+    assert check_no_module_cycles(tmp_path) == ["lega -> legb -> lega"]
+    # Verify evaluation against baseline reports zero unbaselined cycle violations
+    cycle_spec = next(s for s in GATE_REGISTRY if s.gate_id == "NO_MODULE_CIRCULAR_DEPENDENCY")
+    baseline = load_baseline(tmp_path, valid_gate_ids=frozenset(s.gate_id for s in GATE_REGISTRY))
+    assert (
+        evaluate_gate_findings(cycle_spec.gate_id, cycle_spec.run_findings(tmp_path), baseline)
+        .unbaselined
+        == []
+    )

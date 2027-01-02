@@ -476,8 +476,10 @@ def _find_cycles(graph: dict[str, set[str]]) -> list[str]:
         stack.append(node)
         for nxt in sorted(graph[node]):
             if nxt in stack:
-                idx = stack.index(nxt)
-                cycles.append(" -> ".join([*stack[idx:], nxt]))
+                cycle = stack[stack.index(nxt):]
+                pivot = cycle.index(min(cycle))
+                ordered = cycle[pivot:] + cycle[:pivot]
+                cycles.append(" -> ".join([*ordered, ordered[0]]))
             elif nxt not in visited:
                 dfs(nxt)
         stack.pop()
